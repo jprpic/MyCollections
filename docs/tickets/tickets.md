@@ -1,0 +1,283 @@
+# Tickets: MyCollections
+
+Build MyCollections — a minimal, offline-first collection list app (Angular PWA, IndexedDB locally, Supabase for sync and read-only sharing, GitHub Pages) — from the spec in [docs/features/my-collections.md](../features/my-collections.md). Tickets 1–8 deliver the guest-first local app, 9–14 accounts, sync, and limits, and 15–19 read-only sharing, profiles, pruning, and the local test environment.
+
+Work the **frontier**: any ticket whose blockers are all done. Work one ticket per fresh session (design handoff, then implementation), tick the acceptance criteria as they land, and note deliberate deviations inline.
+
+## App shell and guest collections
+
+**Why:** A guest must be able to open the app and keep a list in seconds, with no account, no spinner, and no network.
+
+**What to build:** The installable PWA shell reused from OurLife: the app opens straight onto local data with no network round trip, the offline shell and service-worker updates apply automatically on launch and return to the foreground (no update prompt), and the menu offers Reload app. The build-config verification script runs in the test run and builds both configurations. A guest owner scope keeps every entity and its outbox operations in IndexedDB; every write writes an outbox operation and mutates local data in one transaction before any read. The My collections screen lists the guest's collections newest first by creation time with an empty state that explains how to create the first collection, and a "Create new..." action offering Collection (Bundle arrives with the Bundles ticket). Creating a collection takes a name (required) and optional description and creates a single text column labelled Name at position 1, then opens the collection view. The collection view shows the name and description, an empty table on wide screens and empty cards on phones, and a clear empty state. An unknown or missing collection id shows the app's not-found page.
+
+**Blocked by:** None — can start immediately
+
+- [ ] The app installs as a PWA, opens directly on local data with no loading wall, and works fully offline.
+- [ ] A waiting update applies automatically on launch and on return to the foreground; the menu offers Reload app; both build configurations pass the build-config verification in the test run.
+- [ ] Guest collections live in IndexedDB under the guest owner scope; every write queues an outbox operation before local mutation in one transaction.
+- [ ] The home screen lists collections newest first by creation time, shows the first-run empty state, and offers "Create new..." with a Collection choice.
+- [ ] Creating a collection with a name and optional description creates the single Name text column at position 1 and opens the collection.
+- [ ] The collection view renders an empty table on wide screens and empty cards on phones with a clear empty state, and shows the collection name and description.
+- [ ] A missing or unknown collection id renders the app's not-found page.
+
+## Entries in the row form
+
+**Why:** A collection is useless until rows can go in it, and the row form is the only place entries are ever edited.
+
+**What to build:** The "Add entry" action opens the row form — a sheet on phones and a modal on wide screens — showing every column in column order with the input for its type. Saving creates the entry and its non-empty cells; a completely empty entry is refused with a quiet message; empty cells are allowed everywhere. Tapping a row in the table or a card on a phone opens the same row form pre-filled, and saving writes only the cells that changed. The row form offers Delete on an existing entry behind a confirmation. The collection view renders entries in the wide table with a sticky header and, on phones, as cards whose headline is the first column's value and whose remaining non-empty values are label/value lines; both layouts open the same row form. Entries render in creation order for now (default sorted view arrives with Sort and filter).
+
+**Blocked by:** App shell and guest collections
+
+- [ ] "Add entry" opens the row form (sheet on phone, modal wide) with every column in order and the right input per type.
+- [ ] Saving an entry with at least one non-empty cell creates it immediately in the list; a completely empty entry is refused with a quiet message and nothing is written.
+- [ ] Empty cells are accepted in every data type and render blank.
+- [ ] Tapping a row or card opens the same row form pre-filled; saving writes only changed cells as minimal outbox operations.
+- [ ] Deleting an entry requires a confirmation and removes it from the list and local store.
+- [ ] Wide screens show a table with a sticky header; phones show cards headed by the first column's value with remaining non-empty values as label/value lines; both open the row form.
+- [ ] Rendered tests cover the row form inputs, empty-entry refusal, changed-only saves, delete confirmation, and both layouts.
+
+## Edit table with typed columns
+
+**Why:** Collections need user-defined columns they can change at any time, without the collection screen turning into a spreadsheet admin tool.
+
+**What to build:** An "Edit table" action opens the collection definition modal. It edits the collection's name and description, and lists the columns in order — one row per column showing label, data type, order number starting at 1, up/down reorder, and delete. Tapping a column row opens the column form; a back arrow returns to the list. Below the last column is "Add column", which opens the same form blank and places the new column last. The column form collects a label (non-blank) and, on create, a data type from text, number, decimal, date, and bool; on edit the type is read-only with a hint to delete and re-add. Reorder uses up/down arrows and rewrites positions as 1..n; simultaneous reorders resolve by position then creation time and normalize on the next reorder. Deleting a column requires a confirmation, deletes its values, and the last remaining column cannot be deleted. Deleting the collection from the modal requires a confirmation warning that its entries go too. The row form gains the typed inputs and validation: whole numbers for number, finite decimals with at most 6 decimal places for decimal, a calendar date input (YYYY-MM-DD, no timezone shift) for date, and a checkbox for bool where a missing value reads as unchecked; invalid input is rejected inline before anything is written to the outbox.
+
+**Blocked by:** Entries in the row form
+
+- [ ] "Edit table" opens the modal showing name, description, and the ordered column list with label, type, order number from 1, up/down arrows, and delete.
+- [ ] Tapping a column row opens its form; the back arrow returns to the list; "Add column" opens the form blank and appends the column last.
+- [ ] The column form requires a non-blank label and offers text, number, decimal, date, and bool on create; on edit the type is read-only with the delete-and-re-add hint.
+- [ ] Reordering with the arrows rewrites positions to 1..n; duplicate positions render deterministically by position then creation time.
+- [ ] Deleting a column asks for confirmation, removes its cell values, and the last column cannot be deleted.
+- [ ] The collection name and description are editable and persisted; deleting the collection asks for confirmation stating the entries go too.
+- [ ] The row form renders the right input for each type, validates values before queuing anything, and shows an inline message on an invalid number, decimal, or date.
+- [ ] Rendered tests cover the list → form → back flow, add/reorder/delete, the last-column guard, type immutability, and typed row-form validation.
+
+## Enum columns and the values editor
+
+**Why:** Record grading (M to P) is the core of a vinyl collection, and editing a label or a choice must never disconnect entries from their value.
+
+**What to build:** The enum data type. An enum column's form includes a values editor: an ordered list of label inputs, with "Add value" and per-row up/down and delete. Each value has a hidden internal id and a label; renaming a value in place keeps the id so every entry keeps its value, and reordering changes the order that enum sorting follows. Deleting a value asks for confirmation showing how many entries currently use it, then clears those cells rather than blocking. Enum values save as a whole through the column (last write wins on the array). The row form renders an enum select with a blank choice followed by the values in order, stores the chosen value's id, and shows a value whose id no longer exists as empty.
+
+**Blocked by:** Edit table with typed columns
+
+- [ ] Enum is offered as a column type and its form renders the values editor with label inputs in order, add, up/down reorder, and delete.
+- [ ] Renaming an enum value in place keeps the id, so existing entries still show the new label.
+- [ ] Reordering enum values changes the order the choices appear and the order enum sorting will use.
+- [ ] Deleting an enum value asks for confirmation showing how many entries use it, then clears those cells after confirmation.
+- [ ] The row form shows an enum select with a blank choice and values in order; a cell whose value id no longer exists renders empty.
+- [ ] Enum values persist as one column-level array write.
+- [ ] Specs cover the pure enum editing rules (rename keeps ids, reorder, delete with affected-entry count) and the rendered values editor and enum select.
+
+## Sort and filter collections
+
+**Why:** Sorting and filtering are what make a list worth keeping instead of a notebook, and the rules must be the same everywhere they appear.
+
+**What to build:** A pure table-view helper with explicit inputs (columns, entries, cell values, sort, filters) that owns default sort, comparators, filtering, and tiebreaks, plus its UI on the collection view. One sort column at a time: tapping a header sorts ascending on it, tapping again toggles ascending/descending, and tapping another header starts ascending. The default sort is the first column by column order, ascending, with no filters. Comparators: text alphabetical and case-insensitive; number and decimal numeric; enum by the order of the enum's values; date oldest first; bool false before true. Entries with no value in the sort column come after those with a value in both directions, and every comparison tiebreaks by creation time oldest first. Filters: enum columns filter by a multi-select of their values, text columns by a case-insensitive starts-with box; blank selection or input means no filter; filters on different columns combine with AND. Active filters show as chips with a clear action, and a filter that hides every entry shows a calm filtered-empty message instead of the collection's empty state. Sort and filter state is ephemeral: it lives in the collection view only and resets to the default on leaving the collection (including switching bundle tabs) or reopening the app. Column headers are buttons that expose their current sort state to screen readers; filters are keyboard operable.
+
+**Blocked by:** Enum columns and the values editor
+
+- [ ] The pure helper implements default sort, one-column ascending/descending toggle, every type comparator, blanks last in both directions, and the creation-time tiebreak, covered by unit specs.
+- [ ] Clicking a column header sorts ascending; clicking it again toggles descending; clicking another header starts ascending on it; headers expose their sort state.
+- [ ] Enum headers offer a multi-select of the column's values; text headers offer a case-insensitive starts-with box; filters on multiple columns combine with AND.
+- [ ] Active filters render as chips with a clear action; filters that hide every entry show a calm filtered-empty message.
+- [ ] Sort and filter reset to the first column ascending with no filters when leaving the collection or reopening the app.
+- [ ] Rendered tests cover sort toggling, each filter kind, AND combination, clearing, filtered-empty state, and ephemeral reset.
+
+## Start from presets: Vinyls
+
+**Why:** A vinyl collector should get a usable record table on the first screen without knowing what "preset" means.
+
+**What to build:** A "Start from" select in the create-collection form with Empty (the default, just the Name column) and Vinyls. Vinyls pre-fills Name (text), Artist (text), Condition (enum: M, NM, VG+, VG, G+, G, F, P in that order), Year (number), and Notes (text). The preset is a fixed client-side definition and only pre-fills columns: they are ordinary columns afterwards, renameable, reorderable, and deletable like any other.
+
+**Blocked by:** Enum columns and the values editor
+
+- [ ] The create-collection form offers "Start from" with Empty as the default and Vinyls as the other choice.
+- [ ] Choosing Vinyls creates the five columns with the listed types, positions, and the Condition enum values in M→P order.
+- [ ] A collection created from Vinyls behaves like any other collection: its columns can be renamed, reordered, and deleted.
+- [ ] Specs cover the preset definition and the create-form choice.
+
+## Bundles and tabs
+
+**Why:** A vinyl collector groups a Vinyls list and a Wishlist list into one thing, and switches between them like worksheet tabs.
+
+**What to build:** "Create new..." on the home screen now offers Bundle as well as Collection. Creating a bundle takes a name (required) and optional description. The home screen lists bundles alongside collections, newest first, with the member count. The bundle view shows the bundle's tabs across the top, ordered by when each collection was added, with the active tab reflected in the address; opening a collection that belongs to a bundle redirects to its bundle route so the tabs are visible, and an unknown tab id falls back to the first tab. Switching tabs updates the URL and resets the collection's sort/filter. Bundle settings edits the bundle's name and description, lists its member collections with a remove action (the removed collection becomes standalone again), offers "Add collection" to create a new collection in the bundle or pick an existing standalone collection, and deletes the bundle behind a confirmation stating its collections stay as standalone collections. A collection belongs to at most one bundle; deleting a collection removes its tab.
+
+**Blocked by:** Entries in the row form
+
+- [ ] "Create new..." offers Collection or Bundle; creating a bundle takes a name and optional description.
+- [ ] The home screen lists bundles newest first with their member count.
+- [ ] The bundle view renders tabs across the top in addition order; the active tab is in the URL and reload keeps it; an unknown tab falls back to the first; switching tabs resets sort/filter.
+- [ ] Opening a bundled collection redirects to the bundle route with its tab active.
+- [ ] Bundle settings edits name and description, removes a member to standalone, adds a new or an existing standalone collection, and deletes the bundle behind a confirmation that its collections stay standalone.
+- [ ] A collection can be in only one bundle; deleting a collection removes its tab.
+- [ ] Rendered tests cover tab switching and URL state, fallback, redirect, settings membership edits, and bundle deletion leaving collections standalone.
+
+## Print view: collection and bundle export
+
+**Why:** A printable list is the point of a collection app for someone who doesn't use the app, and it must still work for a list of 10k entries.
+
+**What to build:** An export action on the owner's collection view and bundle view opens a dedicated print view that renders the print layout in chunks with visible progress, then calls the browser's print dialog once every row is in the document, with a Back action. Print CSS hides the app chrome. Export always includes every entry regardless of active filters and applies the active (or default) sort to the full data. A collection's print layout heads with its name and description and a table legible at up to ten columns. A bundle's print layout heads with the bundle name and renders one section per collection in tab order with a forced page break between sections, including every collection in the bundle whatever its visibility. There is no PDF library, no server-side generation, no downloaded file, and no custom page numbers or running headers/footers.
+
+**Blocked by:** Sort and filter collections; Bundles and tabs
+
+- [ ] Export opens the print view, renders rows in chunks with visible progress, and calls the print dialog only after all rows are in the document.
+- [ ] Print CSS hides the app chrome and the printed collection keeps its table readable at up to ten columns.
+- [ ] Export includes every entry regardless of filters while applying the current or default sort.
+- [ ] A collection's print layout shows its name and description; a bundle's print layout shows the bundle name and one page-broken section per collection in tab order, all collections included regardless of visibility.
+- [ ] The print view offers a Back action; no PDF library, generated file, or custom page numbers/headers exist.
+- [ ] Rendered print-view tests cover chunked rendering before printing, filter-independent full data, section ordering and page breaks, and the Back action.
+
+## Sign-in, owner scopes, and the guest claim
+
+**Why:** Accounts are optional until they aren't: a guest must never be blocked, and signing in must never lose what they built.
+
+**What to build:** The local Supabase environment and auth reused from OurLife: email/password sign-in in the local development build, a Google sign-in placeholder in production, and a bounded session restore that falls back to a usable guest scope instead of a dead splash. Signing in creates a profile server-side with a display name copied from the identity's given name, or a generated name for password accounts. The owner scope switches to the account on sign-in: the account's local data stays under its own scope and is invisible to the guest and to other accounts on the device; signing out returns to the guest scope. On first sign-in every guest-scope entity is claimed into the account scope and enqueued as creates in dependency order (bundles, collections, columns, entries, cell values), merging with whatever the account already has, with the guest scope cleared afterwards. A single sign-in gate service exposes `ensureSignedIn()` for any account-requiring action: as a guest it raises one prompt naming the action, with Sign in and Cancel; Cancel leaves the user exactly where they were, and after a successful sign-in the gated action continues (for the local password form in place, for Google OAuth by carrying the target in the return URL).
+
+**Blocked by:** Enum columns and the values editor; Bundles and tabs
+
+- [ ] Local password sign-in works in the development build; production shows Google sign-in with placeholder configuration; session restore is bounded and a failed restore leaves the app usable in the guest scope.
+- [ ] First sign-in creates the profile with a display name from the given name (or a generated name for local accounts).
+- [ ] Account data lives under its own owner scope, stays invisible to the guest and other accounts, and returns when the same account signs back in; sign-out returns to the guest scope.
+- [ ] The guest claim moves all guest bundles, collections, columns, entries, and cell values into the account scope as ordered creates with nothing lost, then clears the guest scope.
+- [ ] The sign-in gate prompt names the requested action, offers Sign in and Cancel, closing it with Cancel keeps the user's position and state, and signing in continues the gated action.
+- [ ] Specs cover scope switching, sign-out isolation, the guest claim ordering, and the gate prompt (cancel and continue).
+
+## Sync new entities to Supabase
+
+**Why:** Everything the user owns — private or public — has to reach Supabase so it's on every device, and the protocol has to serve user-defined columns.
+
+**What to build:** The generic sync schema and create path: tables for bundles, collections, columns, entries, cell values, and profiles, each carrying a client-assigned UUID, creation time, tombstone, and server revision; per-owner sync streams and a sync create-operation log with payload hashes. Row-level security gives owners full access to their own rows and no one else any; the RPCs are granted to authenticated users only. `sync_create_entity` validates fields against the entity type and, for cell values, against the stored column definition, reference-checks creates (dropping a bundle reference to a missing/deleted bundle, a cell to a deleted entry or column, and children of a deleted collection), re-applies a create over an existing live id as a last-write-wins update, is idempotent per operation id for an identical payload, and assigns the next stream revision under a per-stream lock. On the client, an injectable sync RPC adapter has a Supabase implementation and a fake for tests; the sync engine sends creates in dependency order (bundle → collection → column/entry → cell value, profile independently), retries with the same operation id, and records acknowledgments locally. Cell ids are deterministic for an entry and column pair.
+
+**Blocked by:** Sign-in, owner scopes, and the guest claim
+
+- [ ] The schema and migrations create the six entity types, sync streams, and the create-operation log with owner-only access for authenticated users.
+- [ ] `sync_create_entity` validates fields and cell values against stored column definitions, drops references to missing/deleted targets, accepts a create over an existing live id as an update, and is idempotent per operation id.
+- [ ] The client RPC adapter seam has a Supabase implementation and a fake; the sync engine pushes creates in dependency order, retries with the same operation id, and converges on acknowledged entity ids.
+- [ ] Database tests cover creates, validation, reference dropping, idempotency and payload-hash reuse rejection, and revision assignment.
+- [ ] Engine tests with a fake RPC adapter cover dependency ordering, retry reuse, idempotent acknowledgment, and deterministic cell ids.
+
+## Sync edits and deletes
+
+**Why:** Editing one cell or deleting a row must be a small, safe operation that converges across devices and never resurrects deleted data.
+
+**What to build:** The edit and delete side of the protocol. `sync_patch_entity` validates a single field against the entity type and, for a cell, against the column's current type and enum membership; when the target entity, column, or its collection is deleted the response is `dropped` rather than an error. `sync_delete_entity` writes an idempotent tombstone and cascades: a collection deletes its columns, entries, and cells; a column deletes its cells; an entry deletes its cells; a bundle detaches its collections. On the client the sync engine sends patches (only changed fields) and then deletes, reuses the operation id on retry, retires a local pending write when the server answers `dropped`, treats deletes as winning over concurrent edits, and marks an entity's sync state failed when an operation fails until a retry succeeds.
+
+**Blocked by:** Sync new entities to Supabase
+
+- [ ] `sync_patch_entity` validates each field against the entity type and column definition, answers `dropped` for deleted targets (including a deleted column or collection), and is idempotent.
+- [ ] `sync_delete_entity` is idempotent and cascades per the delete rules, including detaching a deleted bundle's collections.
+- [ ] The sync engine sends minimal per-field patches and deletes, retries with the same operation id, and retires local pending writes on `dropped`.
+- [ ] Failed operations mark their entity's sync state failed until a retry succeeds; deletes win over concurrent edits.
+- [ ] Database tests cover patch validation, dropped responses, cascades, and delete idempotency; engine tests cover dropped-write retirement, failed-state marking, and delete cascade processing.
+
+## Pull remote changes into the local store
+
+**Why:** Changes made on one device have to arrive on the other without overwriting what the user is editing there.
+
+**What to build:** `sync_pull_delta` and `sync_pull_snapshot` returning entities by revision per owner and entity type, with `cursor_expired` when the cursor is older than the stream's minimum valid revision. The client pull and merge path pulls per entity type, falls back to a snapshot on an expired cursor, and merges remote fields without overwriting a local pending patch for the same field. A remote tombstone removes the local entity and its pending operations, and a local patch for a remotely deleted entity is retired with the tombstone instead of being retried. The pull advances the stored cursor after a successful merge.
+
+**Blocked by:** Sync edits and deletes
+
+- [ ] Delta pull returns entities by revision per type; an outdated cursor returns `cursor_expired`; the client falls back to a snapshot and recovers.
+- [ ] A remote field change merges into the local store without overwriting a pending local patch for that same field.
+- [ ] A remote tombstone removes the local entity and its pending operations; a local patch targeting a remotely deleted entity is retired.
+- [ ] The stored cursor advances after a successful merge, and a second pull with no changes returns nothing.
+- [ ] Database tests cover delta, snapshot, and cursor expiry; engine tests cover pending-field preservation, tombstone removal, and snapshot recovery.
+
+## Refresh data and live screen updates
+
+**Why:** There is no realtime channel and no pull-to-refresh on an installed phone app, so the manual Refresh data action and the resume/connectivity triggers are how a second device's changes appear.
+
+**What to build:** One bounded `refreshData()` orchestration that pulls every entity type for the signed-in owner, runs on startup, on returning to the foreground, on connectivity return, and from a **Refresh data** menu action — deduplicating overlapping triggers and timing out so no caller can spin forever. Failure keeps visible data and reports the failure. When a refresh settles, open screens re-read in place through a refresh version bump: no navigation, no reload, no loading flash over visible content, and no loss of sort/filter, selection, open row form, or drafts. The menu shows the current sync state, keeps Refresh data and Reload app as separate actions, and gating Refresh data as a guest raises the sign-in gate prompt and continues after sign-in. A collection shows an unsynced-change marker only once a sync attempt has failed or the device is confirmed offline, with a retry action, and clears it on acknowledgment.
+
+**Blocked by:** Pull remote changes into the local store
+
+- [ ] Refresh data pulls all entity types under a timeout, deduplicates overlapping triggers, and resolves on failure without hanging.
+- [ ] Startup, foreground return, connectivity return, and the menu's Refresh data all use the one orchestration; a guest tapping Refresh data gets the sign-in gate and continues after sign-in.
+- [ ] A refresh with remote changes updates the open collection view, bundle view, and home list in place without reloading, without a loading flash, and without losing sort/filter, selection, or an open row form draft.
+- [ ] The menu shows sync state and has separate Refresh data and Reload app actions.
+- [ ] The collection-level unsynced-change marker appears only after a failed attempt or confirmed offline, offers retry, and clears on acknowledgment.
+- [ ] Engine and rendered tests cover trigger dedupe, timeout, hidden vs visible failure, live update with drafts preserved, and the marker lifecycle.
+
+## Limits from the single config table
+
+**Why:** The four caps must be changeable in one place and can never drift between client, server, and docs, and hitting one must always explain itself.
+
+**What to build:** An `app_limits` key/value config table seeded by migration with entries per collection (10000), columns per collection (10), collections per bundle (10), and bundles per user (10). It holds no user data and is readable by both the anonymous and authenticated roles. The database sync functions read these rows and enforce each limit on every create, rejecting with a clear error; no limit number appears in a check constraint or duplicated in client code. The client reads and caches the rows at startup and enforces a limit only from cached values (fail-open before the first read). Blocked actions — adding an entry past the entry limit, adding a column past the column limit, adding a collection to a bundle past the bundle limit, creating a bundle past the user limit — change nothing and show a clear message naming the limit.
+
+**Blocked by:** Sync new entities to Supabase
+
+- [ ] `app_limits` is seeded with the four limits, is readable by both `anon` and `authenticated`, and is the only place the numbers are defined.
+- [ ] Every limit-bearing create is enforced by the database functions with a clear rejection; database tests cover each limit at and over the cap.
+- [ ] The client reads and caches the limits at startup, fails open before the first read, and blocks over-limit actions with a clear message naming the limit and no partial writes.
+- [ ] Rendered tests cover the blocked messages for entries, columns, bundle members, and bundles.
+- [ ] Changing a seeded limit changes both server enforcement and the client message without code changes.
+
+## Share a collection with a signed-in reader
+
+**Why:** Sharing a collection read-only with another collector is the payoff of the app, and it must never expose anything the owner didn't publish.
+
+**What to build:** Visibility on a collection, edited in the collection definition modal alongside its other fields (gated for guests through the sign-in gate), with a share-link panel showing the link and a copy action once public. Row-level security: the owner has full access to their own rows; any authenticated user can select public bundles, public collections, and the columns, entries, and cell values of public collections, plus any profile; no anonymous role can select any user data table; every write stays in the owner-checked sync RPCs. The `/c/:collectionId` reader view is fetched live from Supabase, offered only to signed-in users, and shows the collection name, description, and the owner's display name. A reader can sort and filter with their own ephemeral state on the same table/cards layouts, and nothing else: no row form, no Edit table, no export. A signed-out visitor gets the sign-in gate with the share link as the return target. Private, deleted, and nonexistent ids all render the same 404 page. Database tests prove the security rules: a signed-in non-owner reads a public collection and its data, cannot read a private one, cannot write, and the anonymous role reads no user data table.
+
+**Blocked by:** Sync edits and deletes; Sort and filter collections
+
+- [ ] The collection definition modal edits visibility (guest gated) and shows the share link with a copy action when public.
+- [ ] Public-read RLS lets a signed-in non-owner read a public collection with its columns, entries, and values, and read no private collection; no `anon` role reads any user data table; non-owners cannot write.
+- [ ] `/c/:collectionId` shows name, description, and owner display name, read-only, with the reader's own ephemeral sort/filter and no editing or export.
+- [ ] A signed-out visitor gets the sign-in gate and lands on the share link after signing in.
+- [ ] A private, deleted, or missing collection shows the same 404 page.
+- [ ] Database security tests and rendered reader-view tests cover the above.
+
+## Share a bundle with a signed-in reader
+
+**Why:** A bundle is shared as one link, and a private list inside a public bundle must stay invisible.
+
+**What to build:** Visibility and the share link in bundle settings (gated for guests), independent of the visibility of each member collection. The `/b/:bundleId` reader view lists only the bundle's public collections as tabs — private members are not readable and never appear, not even as a locked tab — keeps the active tab in the address with fallback to the first, gives each tab the reader's own ephemeral sort/filter in the same read-only layouts, has no editing or export, links to the owner's profile, and returns the same 404 for any bundle not visible to the reader. A signed-out visitor gets the sign-in gate with the bundle link as the return target. Database security tests prove a private collection inside a public bundle is unreadable to a non-owner reader and that the public bundle's public members are readable.
+
+**Blocked by:** Share a collection with a signed-in reader; Bundles and tabs
+
+- [ ] Bundle settings edits visibility (guest gated) and shows the share link with a copy action when public.
+- [ ] `/b/:bundleId` shows only the bundle's public collections as tabs, keeps the active tab in the address with fallback, and offers per-tab ephemeral sort/filter with no editing or export.
+- [ ] A private member collection is unreadable and never appears as a tab to a reader.
+- [ ] A signed-out visitor gets the sign-in gate and lands on the bundle link after signing in; any not-visible bundle shows the same 404.
+- [ ] Database security tests and rendered reader-view tests cover the above.
+
+## Public profile and display name
+
+**Why:** A share link should show whose list it is, and an owner should be able to see and change what others see.
+
+**What to build:** An own-profile page reachable from the menu with a display-name editor and a link to the owner's public profile. The `/u/:userId` page is visible to any signed-in user (signed-out visitors get the sign-in gate with the profile link as the return target) and lists the display name plus the user's public collections and public bundles newest first by creation time. The owner's display name on shared collection and bundle views links to that profile, and a display-name change updates everywhere the profile is shown. A nonexistent user id renders the same 404 page. Profiles are readable by authenticated users and editable only by their owner; no anonymous access.
+
+**Blocked by:** Share a bundle with a signed-in reader
+
+- [ ] `/profile` shows the display-name editor and a link to the owner's public profile; saving updates the name.
+- [ ] `/u/:userId` shows the display name and the user's public collections and bundles newest first, with private items absent.
+- [ ] The owner name on a shared collection or bundle opens the owner's profile; a renamed display name shows the new name.
+- [ ] Signed-out visitors get the sign-in gate for profile routes; a nonexistent user id shows the same 404 page.
+- [ ] Database security tests cover profile readability for authenticated users, owner-only edits, and no anonymous access; rendered tests cover the profile pages and name links.
+
+## Prune tombstones
+
+**Why:** Departed rows and create-operation records must not accumulate forever, and pruning must not break a device that is behind.
+
+**What to build:** A pruning routine for tombstones and create-operation records, following the OurLife approach: tombstones are pruned only behind a stream's minimum valid revision, and create-operation records are pruned after their idempotency window, advancing each stream's minimum valid revision accordingly. A client whose cursor falls behind receives `cursor_expired` and recovers through a snapshot. An operations write-up documents the pruning window, what is pruned, and what a stale client sees.
+
+**Blocked by:** Pull remote changes into the local store
+
+- [ ] Tombstones are pruned only behind the stream's minimum valid revision, and create-operation records only after their window.
+- [ ] A client pulling from a pruned cursor gets `cursor_expired` and recovers with a snapshot.
+- [ ] Database tests prove pruning removes only eligible rows and keeps snapshot/delta consistency.
+- [ ] `docs/operations/tombstone-pruning.md` documents the pruning rule and the stale-client behaviour.
+
+## Local test environment and smoke walkthrough
+
+**Why:** Reader, sharing, and 404 paths can only be checked by hand against seeded data, and the whole app needs one documented pass before it can be called done.
+
+**What to build:** A local test environment document in the OurLife style: how to start local Supabase, the seeded users (with generated display names) and the seeded public/private collections and bundles used to exercise the reader and 404 paths, the seeded limits, and a browser smoke walkthrough per feature — guest usage past the sign-in gate, building a collection with every column type, editing the definition, bundle tabs, PDF print, a share link opened as a second signed-in user, profiles, 404 for private and removed items, a guest claim, and Refresh data catching up a second device.
+
+**Blocked by:** Refresh data and live screen updates; Limits from the single config table; Public profile and display name
+
+- [ ] Local seed data includes users, public and private collections and bundles, and enum columns usable by the reader and 404 walkthroughs.
+- [ ] `docs/local-test-environment.md` documents setup, seeded accounts and data, and the manual smoke walkthrough per feature.
+- [ ] Every smoke step matches the shipped behaviour of the completed tickets.
