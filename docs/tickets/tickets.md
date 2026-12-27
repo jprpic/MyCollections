@@ -61,19 +61,21 @@ Design: [Edit table with typed columns](./edit-table-with-typed-columns-implemen
 
 ## Enum columns and the values editor
 
+Design: [Enum columns and the values editor](./enum-columns-and-the-values-editor-implementation-design.md)
+
 **Why:** Record grading (M to P) is the core of a vinyl collection, and editing a label or a choice must never disconnect entries from their value.
 
 **What to build:** The enum data type. An enum column's form includes a values editor: an ordered list of label inputs, with "Add value" and per-row up/down and delete. Each value has a hidden internal id and a label; renaming a value in place keeps the id so every entry keeps its value, and reordering changes the order that enum sorting follows. Deleting a value asks for confirmation showing how many entries currently use it, then clears those cells rather than blocking. Enum values save as a whole through the column (last write wins on the array). The row form renders an enum select with a blank choice followed by the values in order, stores the chosen value's id, and shows a value whose id no longer exists as empty.
 
 **Blocked by:** Edit table with typed columns
 
-- [ ] Enum is offered as a column type and its form renders the values editor with label inputs in order, add, up/down reorder, and delete.
-- [ ] Renaming an enum value in place keeps the id, so existing entries still show the new label.
-- [ ] Reordering enum values changes the order the choices appear and the order enum sorting will use.
-- [ ] Deleting an enum value asks for confirmation showing how many entries use it, then clears those cells after confirmation.
-- [ ] The row form shows an enum select with a blank choice and values in order; a cell whose value id no longer exists renders empty.
-- [ ] Enum values persist as one column-level array write.
-- [ ] Specs cover the pure enum editing rules (rename keeps ids, reorder, delete with affected-entry count) and the rendered values editor and enum select.
+- [x] Enum is offered as a column type and its form renders the values editor with label inputs in order, add, up/down reorder, and delete.
+- [x] Renaming an enum value in place keeps the id, so existing entries still show the new label.
+- [x] Reordering enum values changes the order the choices appear and the order enum sorting will use.
+- [x] Deleting an enum value asks for confirmation showing how many entries use it, then clears those cells after confirmation.
+- [x] The row form shows an enum select with a blank choice and values in order; a cell whose value id no longer exists renders empty.
+- [x] Enum values persist as one column-level array write.
+- [x] Specs cover the pure enum editing rules (rename keeps ids, reorder, delete with affected-entry count) and the rendered values editor and enum select.
 
 ## Sort and filter collections
 

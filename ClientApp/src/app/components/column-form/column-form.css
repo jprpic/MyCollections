@@ -114,6 +114,174 @@
     line-height: 1.45;
 }
 
+.values-editor {
+    display: grid;
+    gap: 10px;
+}
+
+.value-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.value-row {
+    display: grid;
+    gap: 10px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px 12px;
+    background: var(--surface);
+}
+
+.value-row-main {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.value-order {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    font-size: .76rem;
+    font-weight: 800;
+}
+
+.value-label-input {
+    box-sizing: border-box;
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 9px 11px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: .92rem;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.value-label-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: none;
+}
+
+.value-label-input[aria-invalid="true"] {
+    border-color: var(--danger);
+    background: var(--danger-surface);
+}
+
+.value-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.value-row-actions button {
+    min-width: 32px;
+    min-height: 32px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: .78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.value-row-actions button:hover:not(:disabled) {
+    background: var(--nav-hover);
+    color: var(--text);
+}
+
+.value-row-actions button:disabled {
+    cursor: default;
+    opacity: .35;
+}
+
+.value-delete-button {
+    color: var(--danger) !important;
+}
+
+.value-delete-button:hover:not(:disabled) {
+    background: var(--danger-surface) !important;
+}
+
+.value-delete-confirm {
+    display: grid;
+    gap: 12px;
+    border: 1px solid var(--danger);
+    border-radius: 14px;
+    padding: 12px 14px;
+    background: var(--danger-surface);
+}
+
+.confirm-text {
+    margin: 0;
+    color: var(--text);
+    font-size: .88rem;
+    line-height: 1.45;
+}
+
+.confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.confirm-actions button {
+    min-height: 40px;
+    border-radius: 12px;
+    padding: 0 16px;
+    font-size: .84rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.keep-value-button {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.keep-value-button:hover:not(:disabled) {
+    background: var(--nav-hover);
+    color: var(--text);
+}
+
+.confirm-delete-value-button {
+    border: 0;
+    background: var(--danger);
+    color: #fff;
+}
+
+.add-value-button {
+    justify-self: start;
+    min-height: 40px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 12px;
+    padding: 0 16px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: .86rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.add-value-button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
 .form-actions {
     display: flex;
     justify-content: flex-end;

@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { Column, ColumnDataType } from '../models/library.model';
+import { Column, ColumnDataType, ColumnEnumValue, EntryRow } from '../models/library.model';
 import {
     COLUMN_CREATE_TYPES,
+    addEnumValue,
     canDeleteColumn,
     columnTypeLabel,
     compareColumnOrder,
+    countEnumValueUsage,
+    enumValuesEqual,
+    hasBlankEnumValueLabel,
+    moveEnumValue,
     nextColumnPosition,
+    normalizeEnumValues,
     orderColumns,
+    removeEnumValue,
+    renameEnumValue,
     reorderColumns,
 } from './column-editing.utils';
 
@@ -148,7 +156,7 @@ describe('column-editing.utils', () => {
         expect(reorderColumns([column('a', 1)], 'missing', 'up')).toBeNull();
     });
 
-    it('maps every data type to a readable label and offers the five create types', () => {
+    it('maps every data type to a readable label and offers the six create types', () => {
         expect(columnTypeLabel('text')).toBe('Text');
         expect(columnTypeLabel('number')).toBe('Number');
         expect(columnTypeLabel('decimal')).toBe('Decimal');
@@ -160,8 +168,111 @@ describe('column-editing.utils', () => {
             { dataType: 'text', label: 'Text' },
             { dataType: 'number', label: 'Number' },
             { dataType: 'decimal', label: 'Decimal' },
+            { dataType: 'enum', label: 'Enum' },
             { dataType: 'date', label: 'Date' },
             { dataType: 'bool', label: 'Yes/No' },
         ]);
+    });
+});
+
+function enumValues(...entries: [string, string][]): ColumnEnumValue[] {
+    return entries.map(([id, label]) => ({ id, label }));
+}
+
+function entryRow(id: string, values: EntryRow['values']): EntryRow {
+    return {
+        entry: { id, collectionId: 'collection-1', createdAt: '2026-12-27T10:00:00.000Z' },
+        values,
+    };
+}
+
+describe('enum editing helpers', () => {
+    it('appends a blank value with the supplied id without mutating the input', () => {
+        const input = enumValues(['m', 'M']);
+
+        const result = addEnumValue(input, 'vg');
+
+        expect(result).toEqual([{ id: 'm', label: 'M' }, { id: 'vg', label: '' }]);
+        expect(input).toEqual([{ id: 'm', label: 'M' }]);
+    });
+
+    it('renames a value in place keeping its id and order', () => {
+        const input = enumValues(['m', 'M'], ['vg', 'VG'], ['g', 'G']);
+
+        const result = renameEnumValue(input, 'vg', 'Very Good');
+
+        expect(result).toEqual([
+            { id: 'm', label: 'M' },
+            { id: 'vg', label: 'Very Good' },
+            { id: 'g', label: 'G' },
+        ]);
+        expect(input[1].label).toBe('VG');
+    });
+
+    it('moves a value up and down while preserving ids', () => {
+        const input = enumValues(['m', 'M'], ['nm', 'NM'], ['vg', 'VG']);
+
+        expect(moveEnumValue(input, 'nm', 'up')).toEqual([
+            { id: 'nm', label: 'NM' },
+            { id: 'm', label: 'M' },
+            { id: 'vg', label: 'VG' },
+        ]);
+        expect(moveEnumValue(input, 'nm', 'down')).toEqual([
+            { id: 'm', label: 'M' },
+            { id: 'vg', label: 'VG' },
+            { id: 'nm', label: 'NM' },
+        ]);
+        expect(moveEnumValue(input, 'm', 'up').map((value) => value.id))
+            .toEqual(['m', 'nm', 'vg']);
+        expect(moveEnumValue(input, 'vg', 'down').map((value) => value.id))
+            .toEqual(['m', 'nm', 'vg']);
+    });
+
+    it('removes only the target value', () => {
+        const input = enumValues(['m', 'M'], ['nm', 'NM']);
+
+        expect(removeEnumValue(input, 'm')).toEqual([{ id: 'nm', label: 'NM' }]);
+        expect(removeEnumValue(input, 'missing')).toEqual(input);
+    });
+
+    it('detects blank enum labels', () => {
+        expect(hasBlankEnumValueLabel([])).toBe(false);
+        expect(hasBlankEnumValueLabel(enumValues(['m', 'M']))).toBe(false);
+        expect(hasBlankEnumValueLabel(enumValues(['m', '  ']))).toBe(true);
+    });
+
+    it('normalizes enum values and rejects blank labels, blank ids, or duplicate ids', () => {
+        expect(normalizeEnumValues([])).toEqual([]);
+        expect(normalizeEnumValues([{ id: ' m ', label: ' M ' }, { id: 'vg', label: ' VG ' }]))
+            .toEqual([{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }]);
+        expect(normalizeEnumValues([{ id: 'm', label: 'M' }, { id: 'vg', label: '   ' }]))
+            .toBeNull();
+        expect(normalizeEnumValues([{ id: '  ', label: 'M' }])).toBeNull();
+        expect(normalizeEnumValues([{ id: 'm', label: 'M' }, { id: ' m ', label: 'Other' }]))
+            .toBeNull();
+    });
+
+    it('compares enum arrays with null and empty equivalent', () => {
+        expect(enumValuesEqual(null, [])).toBe(true);
+        expect(enumValuesEqual(undefined, [])).toBe(true);
+        expect(enumValuesEqual(null, null)).toBe(true);
+        expect(enumValuesEqual(enumValues(['m', 'M']), enumValues(['m', 'M']))).toBe(true);
+        expect(enumValuesEqual(enumValues(['m', 'M']), enumValues(['m', 'Other']))).toBe(false);
+        expect(enumValuesEqual(enumValues(['m', 'M'], ['vg', 'VG']), enumValues(['vg', 'VG'], ['m', 'M'])))
+            .toBe(false);
+    });
+
+    it('counts only entries using the given value in the given column', () => {
+        const entries = [
+            entryRow('entry-1', { condition: 'm' }),
+            entryRow('entry-2', { condition: 'vg' }),
+            entryRow('entry-3', { condition: 'm', other: 'm' }),
+            entryRow('entry-4', {}),
+        ];
+
+        expect(countEnumValueUsage(entries, 'condition', 'm')).toBe(2);
+        expect(countEnumValueUsage(entries, 'condition', 'vg')).toBe(1);
+        expect(countEnumValueUsage(entries, 'condition', 'gone')).toBe(0);
+        expect(countEnumValueUsage(entries, 'other', 'm')).toBe(1);
     });
 });

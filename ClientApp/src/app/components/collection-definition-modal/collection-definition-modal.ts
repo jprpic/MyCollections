@@ -7,17 +7,20 @@ import {
     input,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 
 import {
     Collection,
     Column,
-    ColumnCreateDataType,
     ColumnDataType,
+    CreateColumnResult,
+    EntryRow,
+    UpdateColumnResult,
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { canDeleteColumn, columnTypeLabel, orderColumns } from '../../utils/column-editing.utils';
-import { ColumnFormComponent } from '../column-form/column-form';
+import { ColumnFormComponent, ColumnFormValue } from '../column-form/column-form';
 
 @Component({
     selector: 'app-collection-definition-modal',
@@ -29,12 +32,14 @@ import { ColumnFormComponent } from '../column-form/column-form';
 export class CollectionDefinitionModalComponent implements OnInit {
     readonly collection = input.required<Collection>();
     readonly columns = input<Column[]>([]);
+    readonly entries = input<EntryRow[]>([]);
 
     readonly changed = output<void>();
     readonly deleted = output<void>();
     readonly closed = output<void>();
 
     private readonly library = inject(LibraryService);
+    private readonly columnForm = viewChild(ColumnFormComponent);
 
     protected readonly view = signal<'list' | 'column'>('list');
     protected readonly editingColumn = signal<Column | null>(null);
@@ -113,15 +118,29 @@ export class CollectionDefinitionModalComponent implements OnInit {
         });
     }
 
-    protected async saveColumn(values: { label: string; dataType: ColumnDataType }): Promise<void> {
+    protected async saveColumn(values: ColumnFormValue): Promise<void> {
         await this.runBusy('Could not save this column. Please try again.', async () => {
             const editing = this.editingColumn();
-            const result = editing
-                ? await this.library.updateColumn(editing.id, { label: values.label })
-                : await this.library.createColumn(this.collection().id, {
+            let result: CreateColumnResult | UpdateColumnResult;
+            if (editing) {
+                result = editing.dataType === 'enum'
+                    ? await this.library.updateColumn(editing.id, {
+                        label: values.label,
+                        enumValues: values.enumValues ?? [],
+                    })
+                    : await this.library.updateColumn(editing.id, { label: values.label });
+            } else if (values.dataType === 'enum') {
+                result = await this.library.createColumn(this.collection().id, {
                     label: values.label,
-                    dataType: values.dataType as ColumnCreateDataType,
+                    dataType: 'enum',
+                    enumValues: values.enumValues ?? [],
                 });
+            } else {
+                result = await this.library.createColumn(this.collection().id, {
+                    label: values.label,
+                    dataType: values.dataType,
+                });
+            }
             if (result.status !== 'saved' && result.status !== 'created') return false;
             this.view.set('list');
             this.editingColumn.set(null);
@@ -212,6 +231,7 @@ export class CollectionDefinitionModalComponent implements OnInit {
             return;
         }
         if (this.view() === 'column') {
+            if (this.columnForm()?.dismissConfirmation()) return;
             this.backToList();
             return;
         }

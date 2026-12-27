@@ -56,6 +56,93 @@
             </label>
         }
 
+        @if (isEnum()) {
+            <section class="values-editor" aria-labelledby="column-form-values-heading">
+                <span id="column-form-values-heading" class="form-label">Values</span>
+                <ol class="value-list">
+                    @for (
+                        value of enumValues();
+                        track value.id;
+                        let index = $index;
+                        let first = $first;
+                        let last = $last
+                    ) {
+                        <li class="value-row">
+                            <div class="value-row-main">
+                                <span class="value-order">{{ index + 1 }}</span>
+                                <input
+                                    class="value-label-input"
+                                    type="text"
+                                    autocomplete="off"
+                                    [attr.aria-label]="'Value ' + (index + 1) + ' label'"
+                                    [value]="value.label"
+                                    [disabled]="busy()"
+                                    [attr.aria-invalid]="
+                                        enumValuesError() && !value.label.trim() ? 'true' : null
+                                    "
+                                    (input)="onValueLabelInput(value.id, $any($event.target).value)"
+                                >
+                                <span class="value-row-actions">
+                                    <button
+                                        type="button"
+                                        class="value-up-button"
+                                        aria-label="Move value up"
+                                        [disabled]="busy() || first"
+                                        (click)="moveValue(value.id, 'up')"
+                                    >&uarr;</button>
+                                    <button
+                                        type="button"
+                                        class="value-down-button"
+                                        aria-label="Move value down"
+                                        [disabled]="busy() || last"
+                                        (click)="moveValue(value.id, 'down')"
+                                    >&darr;</button>
+                                    <button
+                                        type="button"
+                                        class="value-delete-button"
+                                        [disabled]="busy()"
+                                        (click)="requestDeleteValue(value.id)"
+                                    >Delete</button>
+                                </span>
+                            </div>
+                            @if (confirmingDeleteId() === value.id) {
+                                <div
+                                    class="value-delete-confirm"
+                                    role="group"
+                                    aria-label="Confirm delete value"
+                                >
+                                    <p class="confirm-text">{{ deleteConfirmText(value) }}</p>
+                                    <div class="confirm-actions">
+                                        <button
+                                            type="button"
+                                            class="keep-value-button"
+                                            [disabled]="busy()"
+                                            (click)="cancelDeleteValue()"
+                                        >Keep value</button>
+                                        <button
+                                            type="button"
+                                            class="confirm-delete-value-button"
+                                            [disabled]="busy()"
+                                            (click)="confirmDeleteValue(value.id)"
+                                        >Delete value</button>
+                                    </div>
+                                </div>
+                            }
+                        </li>
+                    }
+                </ol>
+                @if (enumValuesError(); as message) {
+                    <p id="column-form-values-error" class="field-message" role="status">{{ message }}</p>
+                }
+                <button
+                    type="button"
+                    class="add-value-button"
+                    [disabled]="busy()"
+                    (click)="addValue()"
+                >Add value</button>
+            </section>
+        }
+
         @if (errorMessage(); as message) {
             <p class="form-error" role="alert">{{ message }}</p>
         }

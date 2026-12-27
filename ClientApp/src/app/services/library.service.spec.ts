@@ -1018,10 +1018,6 @@ describe('LibraryService collection and column editing', () => {
         expect(await library.createColumn(collectionId, { label: '   ', dataType: 'text' }))
             .toEqual({ status: 'invalid-label' });
         expect(await library.createColumn(collectionId, {
-            label: 'Condition',
-            dataType: 'enum' as unknown as ColumnCreateDataType,
-        })).toEqual({ status: 'invalid-type' });
-        expect(await library.createColumn(collectionId, {
             label: 'Bad',
             dataType: 'unknown' as unknown as ColumnCreateDataType,
         })).toEqual({ status: 'invalid-type' });
@@ -1263,5 +1259,560 @@ describe('LibraryService collection and column editing', () => {
         expect(await library.reorderColumn('deleted-column', 'down'))
             .toEqual({ status: 'not-found' });
         expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+});
+
+describe('LibraryService enum columns', () => {
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-27T10:00:00.000Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        TestBed.resetTestingModule();
+    });
+
+    function newOperations(before: OutboxOperation[], after: OutboxOperation[]): OutboxOperation[] {
+        return after.filter((operation) =>
+            !before.some((previous) => previous.key === operation.key),
+        );
+    }
+
+    async function setupEnumColumn(
+        library: LibraryService,
+    ): Promise<{ collectionId: string; nameColumn: Column; enumColumn: Column }> {
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        const result = await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum',
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }],
+        });
+        if (result.status !== 'created') throw new Error('expected created enum column');
+        return { collectionId, nameColumn, enumColumn: result.column };
+    }
+
+    it('createColumn stores trimmed enum values in order on one create operation', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.createColumn(collectionId, {
+            label: '  Condition  ',
+            dataType: 'enum',
+            enumValues: [
+                { id: ' m ', label: ' M ' },
+                { id: 'vg', label: ' VG+ ' },
+            ],
+        });
+        expect(result.status).toBe('created');
+        if (result.status !== 'created') return;
+        expect(result.column).toMatchObject({
+            collectionId,
+            label: 'Condition',
+            dataType: 'enum',
+            position: 2,
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG+' }],
+        });
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: result.column.id,
+            kind: 'create',
+            submitted: false,
+        });
+        expect(operations[0].createFields).toEqual({
+            collectionId,
+            label: 'Condition',
+            dataType: 'enum',
+            position: 2,
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG+' }],
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+        const details = await library.getCollection(collectionId);
+        expect(details?.columns[1].enumValues)
+            .toEqual([{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG+' }]);
+    });
+
+    it('createColumn allows an enum column with no values', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+
+        const result = await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum',
+        });
+        expect(result.status).toBe('created');
+        if (result.status !== 'created') return;
+        expect(result.column.enumValues).toEqual([]);
+
+        const record = await repository.getLive(GUEST_OWNER_ID, 'column', result.column.id);
+        expect(record?.fields['enumValues']).toEqual([]);
+        const details = await library.getCollection(collectionId);
+        expect(details?.columns[1].enumValues).toEqual([]);
+    });
+
+    it('createColumn rejects invalid enum values and writes nothing', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum',
+            enumValues: [{ id: 'm', label: '   ' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+        expect(await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum',
+            enumValues: [{ id: '  ', label: 'M' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+        expect(await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum',
+            enumValues: [{ id: 'm', label: 'M' }, { id: ' m ', label: 'Other' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+
+        expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toHaveLength(1);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('createColumn ignores supplied enum values for non-enum columns and stores null', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.createColumn(collectionId, {
+            label: 'Year',
+            dataType: 'number',
+            enumValues: [{ id: 'm', label: 'M' }],
+        });
+        expect(result.status).toBe('created');
+        if (result.status !== 'created') return;
+        expect(result.column.enumValues).toBeNull();
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0].createFields).toMatchObject({ enumValues: null });
+        const details = await library.getCollection(collectionId);
+        expect(details?.columns[1].enumValues).toBeNull();
+    });
+
+    it('updateColumn renaming an enum value patches the whole array and leaves cells connected', async () => {
+        const { repository, library } = configureLibrary();
+        const { collectionId, nameColumn, enumColumn } = await setupEnumColumn(library);
+        const created = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'Dark Side',
+            [enumColumn.id]: 'm',
+        });
+        if (created.status !== 'created') throw new Error('expected created entry');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'm', label: 'Mint' }, { id: 'vg', label: 'VG' }],
+        });
+        expect(result.status).toBe('saved');
+        if (result.status !== 'saved') return;
+        expect(result.column.enumValues)
+            .toEqual([{ id: 'm', label: 'Mint' }, { id: 'vg', label: 'VG' }]);
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: enumColumn.id,
+            kind: 'patch',
+            field: 'enumValues',
+            value: [{ id: 'm', label: 'Mint' }, { id: 'vg', label: 'VG' }],
+            submitted: false,
+        });
+
+        const cellId = cellValueId(created.row.entry.id, enumColumn.id);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'entry_value', cellId))
+            ?.fields['value']).toBe('m');
+        const entries = await library.listEntries(collectionId);
+        expect(entries[0].values).toEqual({
+            [nameColumn.id]: 'Dark Side',
+            [enumColumn.id]: 'm',
+        });
+    });
+
+    it('updateColumn reordering enum values patches only the array with no cell writes', async () => {
+        const { repository, library } = configureLibrary();
+        const { collectionId, nameColumn, enumColumn } = await setupEnumColumn(library);
+        const created = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'Dark Side',
+            [enumColumn.id]: 'm',
+        });
+        if (created.status !== 'created') throw new Error('expected created entry');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'vg', label: 'VG' }, { id: 'm', label: 'M' }],
+        });
+        expect(result.status).toBe('saved');
+        if (result.status !== 'saved') return;
+        expect(result.column.enumValues)
+            .toEqual([{ id: 'vg', label: 'VG' }, { id: 'm', label: 'M' }]);
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: enumColumn.id,
+            kind: 'patch',
+            field: 'enumValues',
+            value: [{ id: 'vg', label: 'VG' }, { id: 'm', label: 'M' }],
+        });
+        expect(operations.some((operation) => operation.entityType === 'entry_value')).toBe(false);
+    });
+
+    it('updateColumn adding an enum value patches only the array with no cell writes', async () => {
+        const { repository, library } = configureLibrary();
+        const { enumColumn } = await setupEnumColumn(library);
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [
+                { id: 'm', label: 'M' },
+                { id: 'vg', label: 'VG' },
+                { id: 'g', label: 'G' },
+            ],
+        });
+        expect(result.status).toBe('saved');
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: enumColumn.id,
+            kind: 'patch',
+            field: 'enumValues',
+            value: [
+                { id: 'm', label: 'M' },
+                { id: 'vg', label: 'VG' },
+                { id: 'g', label: 'G' },
+            ],
+        });
+    });
+
+    it('updateColumn removing an unused enum value patches only the array', async () => {
+        const { repository, library } = configureLibrary();
+        const { enumColumn } = await setupEnumColumn(library);
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'm', label: 'M' }],
+        });
+        expect(result.status).toBe('saved');
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: enumColumn.id,
+            kind: 'patch',
+            field: 'enumValues',
+            value: [{ id: 'm', label: 'M' }],
+        });
+        expect(operations.some((operation) => operation.entityType === 'entry_value')).toBe(false);
+    });
+
+    it('updateColumn removing a used enum value clears only the affected cells in one transaction', async () => {
+        const { repository, library } = configureLibrary();
+        const { collectionId, nameColumn, enumColumn } = await setupEnumColumn(library);
+        const entryOne = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'A',
+            [enumColumn.id]: 'm',
+        });
+        const entryTwo = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'B',
+            [enumColumn.id]: 'vg',
+        });
+        const entryThree = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'C',
+            [enumColumn.id]: 'm',
+        });
+        if (entryOne.status !== 'created'
+            || entryTwo.status !== 'created'
+            || entryThree.status !== 'created') {
+            throw new Error('expected created entries');
+        }
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+        const applySpy = vi.spyOn(repository, 'apply');
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'vg', label: 'VG' }],
+        });
+        expect(result.status).toBe('saved');
+        if (result.status !== 'saved') return;
+        expect(result.column.enumValues).toEqual([{ id: 'vg', label: 'VG' }]);
+
+        expect(applySpy).toHaveBeenCalledTimes(1);
+        const patches = applySpy.mock.calls[0][1].patches ?? [];
+        expect(patches).toHaveLength(3);
+        expect(patches).toContainEqual({
+            entityType: 'column',
+            id: enumColumn.id,
+            field: 'enumValues',
+            value: [{ id: 'vg', label: 'VG' }],
+        });
+        expect(patches).toContainEqual({
+            entityType: 'entry_value',
+            id: cellValueId(entryOne.row.entry.id, enumColumn.id),
+            field: 'value',
+            value: null,
+        });
+        expect(patches).toContainEqual({
+            entityType: 'entry_value',
+            id: cellValueId(entryThree.row.entry.id, enumColumn.id),
+            field: 'value',
+            value: null,
+        });
+        expect(patches.some((patch) =>
+            patch.entityType === 'entry_value'
+            && patch.id === cellValueId(entryTwo.row.entry.id, enumColumn.id),
+        )).toBe(false);
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(3);
+        expect(operations.every((operation) => operation.submitted === false)).toBe(true);
+        expect(operations.filter((operation) => operation.entityType === 'entry_value'))
+            .toHaveLength(2);
+        expect(operations.filter((operation) => operation.entityType === 'entry_value')
+            .every((operation) => operation.kind === 'patch'
+                && operation.field === 'value'
+                && operation.value === null)).toBe(true);
+
+        expect((await repository.getLive(
+            GUEST_OWNER_ID, 'entry_value', cellValueId(entryTwo.row.entry.id, enumColumn.id),
+        ))?.fields['value']).toBe('vg');
+        expect((await repository.getLive(
+            GUEST_OWNER_ID, 'entry_value', cellValueId(entryOne.row.entry.id, nameColumn.id),
+        ))?.fields['value']).toBe('A');
+        const rows = await library.listEntries(collectionId);
+        expect(rows.find((row) => row.entry.id === entryOne.row.entry.id)?.values)
+            .toEqual({ [nameColumn.id]: 'A' });
+        expect(rows.find((row) => row.entry.id === entryTwo.row.entry.id)?.values)
+            .toEqual({ [nameColumn.id]: 'B', [enumColumn.id]: 'vg' });
+        expect(rows.find((row) => row.entry.id === entryThree.row.entry.id)?.values)
+            .toEqual({ [nameColumn.id]: 'C' });
+    });
+
+    it('updateColumn applies a label change, enum value change, and cell clears together', async () => {
+        const { repository, library } = configureLibrary();
+        const { collectionId, nameColumn, enumColumn } = await setupEnumColumn(library);
+        const created = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'Dark Side',
+            [enumColumn.id]: 'm',
+        });
+        if (created.status !== 'created') throw new Error('expected created entry');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+        const applySpy = vi.spyOn(repository, 'apply');
+
+        const result = await library.updateColumn(enumColumn.id, {
+            label: 'Grade',
+            enumValues: [{ id: 'vg', label: 'Very Good' }],
+        });
+        expect(result.status).toBe('saved');
+        if (result.status !== 'saved') return;
+        expect(result.column.label).toBe('Grade');
+        expect(result.column.enumValues).toEqual([{ id: 'vg', label: 'Very Good' }]);
+
+        expect(applySpy).toHaveBeenCalledTimes(1);
+        const patches = applySpy.mock.calls[0][1].patches ?? [];
+        expect(patches).toHaveLength(3);
+        expect(patches).toContainEqual({
+            entityType: 'column', id: enumColumn.id, field: 'label', value: 'Grade',
+        });
+        expect(patches).toContainEqual({
+            entityType: 'column',
+            id: enumColumn.id,
+            field: 'enumValues',
+            value: [{ id: 'vg', label: 'Very Good' }],
+        });
+        expect(patches).toContainEqual({
+            entityType: 'entry_value',
+            id: cellValueId(created.row.entry.id, enumColumn.id),
+            field: 'value',
+            value: null,
+        });
+        expect(patches.some((patch) => patch.field === 'dataType' || patch.field === 'position'))
+            .toBe(false);
+
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations.map((operation) => `${operation.entityType}:${operation.field}`).sort())
+            .toEqual(['column:enumValues', 'column:label', 'entry_value:value']);
+    });
+
+    it('updateColumn skips writes for unchanged enum values and supports label-only edits', async () => {
+        const { repository, library } = configureLibrary();
+        const { enumColumn } = await setupEnumColumn(library);
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const noop = await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }],
+        });
+        expect(noop.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+
+        const labelOnly = await library.updateColumn(enumColumn.id, { label: '  Grade  ' });
+        expect(labelOnly.status).toBe('saved');
+        if (labelOnly.status !== 'saved') return;
+        expect(labelOnly.column).toMatchObject({
+            label: 'Grade',
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }],
+        });
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: enumColumn.id,
+            kind: 'patch',
+            field: 'label',
+            value: 'Grade',
+        });
+    });
+
+    it('updateColumn rejects invalid enum values and blank labels without writing', async () => {
+        const { repository, library } = configureLibrary();
+        const { enumColumn } = await setupEnumColumn(library);
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'm', label: '   ' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+        expect(await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: ' ', label: 'M' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+        expect(await library.updateColumn(enumColumn.id, {
+            label: 'Condition',
+            enumValues: [{ id: 'm', label: 'M' }, { id: 'm', label: 'Other' }],
+        })).toEqual({ status: 'invalid-enum-values' });
+        expect(await library.updateColumn(enumColumn.id, {
+            label: '   ',
+            enumValues: [{ id: 'm', label: 'M' }],
+        })).toEqual({ status: 'invalid-label' });
+
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', enumColumn.id))
+            ?.fields['enumValues'])
+            .toEqual([{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }]);
+    });
+
+    it('updateColumn returns not-found for missing and deleted columns', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const { collectionId } = await setupEnumColumn(library);
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.updateColumn('missing', { label: 'Condition' }))
+            .toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'column', 'deleted-column']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'column',
+            id: 'deleted-column',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: {
+                collectionId,
+                label: 'Deleted',
+                dataType: 'enum',
+                position: 2,
+                enumValues: [],
+                createdAt: '2026-12-27T10:00:00.000Z',
+            },
+        });
+        expect(await library.updateColumn('deleted-column', { label: 'Condition' }))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('updateColumn ignores enum values supplied for a non-enum column', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const year = await library.createColumn(created.collection.id, {
+            label: 'Year',
+            dataType: 'number',
+        });
+        if (year.status !== 'created') throw new Error('expected created column');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const unchanged = await library.updateColumn(year.column.id, {
+            label: 'Year',
+            enumValues: [{ id: 'm', label: 'M' }],
+        });
+        expect(unchanged.status).toBe('saved');
+        if (unchanged.status !== 'saved') return;
+        expect(unchanged.column.enumValues).toBeNull();
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+
+        const renamed = await library.updateColumn(year.column.id, {
+            label: 'Released',
+            enumValues: [{ id: 'm', label: 'M' }],
+        });
+        expect(renamed.status).toBe('saved');
+        if (renamed.status !== 'saved') return;
+        expect(renamed.column).toMatchObject({ label: 'Released', enumValues: null });
+        const operations = newOperations(
+            outboxBefore,
+            await repository.listOutbox(GUEST_OWNER_ID),
+        );
+        expect(operations).toHaveLength(1);
+        expect(operations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: year.column.id,
+            kind: 'patch',
+            field: 'label',
+            value: 'Released',
+        });
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', year.column.id))
+            ?.fields['enumValues']).toBeNull();
     });
 });

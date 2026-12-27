@@ -71,6 +71,12 @@ export function normalizeCellValue(column: Column, value: unknown): CellValue | 
 export function toDraftValue(column: Column, value: CellValue | undefined): string | boolean {
     if (column.dataType === 'bool') return value === true;
     if (value === undefined) return '';
+    if (column.dataType === 'enum') {
+        const allowed = column.enumValues ?? [];
+        return typeof value === 'string' && allowed.some((entry) => entry.id === value)
+            ? value
+            : '';
+    }
     return String(value);
 }
 

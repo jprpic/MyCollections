@@ -2,7 +2,7 @@ import '@angular/compiler';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Collection, Column } from '../../models/library.model';
+import { Collection, Column, EntryRow } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { CollectionDefinitionModalComponent } from './collection-definition-modal';
 
@@ -76,6 +76,7 @@ describe('CollectionDefinitionModalComponent', () => {
     async function renderModal(options: {
         details?: Collection;
         columns?: Column[];
+        entries?: EntryRow[];
     } = {}): Promise<{
         fixture: ComponentFixture<CollectionDefinitionModalComponent>;
         host: HTMLElement;
@@ -86,6 +87,7 @@ describe('CollectionDefinitionModalComponent', () => {
         const fixture = TestBed.createComponent(CollectionDefinitionModalComponent);
         fixture.componentRef.setInput('collection', options.details ?? collection());
         fixture.componentRef.setInput('columns', options.columns ?? defaultColumns);
+        fixture.componentRef.setInput('entries', options.entries ?? []);
         const changed = vi.fn();
         const deleted = vi.fn();
         const closed = vi.fn();
@@ -206,7 +208,7 @@ describe('CollectionDefinitionModalComponent', () => {
         expect(columnRows(host)).toHaveLength(3);
     });
 
-    it('opens a blank column form with five type options from Add column and creates the column', async () => {
+    it('opens a blank column form with six type options from Add column and creates the column', async () => {
         const { fixture, host, changed } = await renderModal();
 
         host.querySelector<HTMLButtonElement>('.add-column-button')!.click();
@@ -215,7 +217,7 @@ describe('CollectionDefinitionModalComponent', () => {
         expect(host.querySelector('h3')?.textContent).toContain('Add column');
         const select = host.querySelector<HTMLSelectElement>('#column-form-type')!;
         expect(Array.from(select.options).map((option) => option.value))
-            .toEqual(['text', 'number', 'decimal', 'date', 'bool']);
+            .toEqual(['text', 'number', 'decimal', 'enum', 'date', 'bool']);
         expect(host.querySelector<HTMLInputElement>('#column-form-label')!.value).toBe('');
 
         typeInto(fixture, host.querySelector<HTMLInputElement>('#column-form-label')!, 'Released');
@@ -427,5 +429,149 @@ describe('CollectionDefinitionModalComponent', () => {
         fixture.detectChanges();
 
         expect(host.querySelector('.column-delete-confirm')).toBeNull();
+    });
+
+    const conditionColumn: Column = {
+        ...column('column-4', 'Condition', 'enum', 4),
+        enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }],
+    };
+
+    function entryRow(id: string, values: EntryRow['values']): EntryRow {
+        return {
+            entry: { id, collectionId: 'collection-1', createdAt: '2026-12-27T10:05:00.000Z' },
+            values,
+        };
+    }
+
+    function enumValueRows(host: HTMLElement): HTMLElement[] {
+        return Array.from(host.querySelectorAll<HTMLElement>('.value-row'));
+    }
+
+    function enumValueInputs(host: HTMLElement): HTMLInputElement[] {
+        return Array.from(host.querySelectorAll<HTMLInputElement>('.value-label-input'));
+    }
+
+    it('shows Enum in the column list and passes entries into the values editor', async () => {
+        const { fixture, host } = await renderModal({
+            columns: [...defaultColumns, conditionColumn],
+            entries: [
+                entryRow('entry-1', { 'column-4': 'm' }),
+                entryRow('entry-2', { 'column-4': 'm' }),
+            ],
+        });
+
+        expect(columnRows(host)[3].querySelector('.column-type')?.textContent?.trim())
+            .toBe('Enum');
+
+        columnRows(host)[3].querySelector<HTMLButtonElement>('.column-open-button')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('.readonly-type-value')?.textContent).toContain('Enum');
+        expect(enumValueInputs(host).map((input) => input.value)).toEqual(['M', 'VG']);
+
+        enumValueRows(host)[0].querySelector<HTMLButtonElement>('.value-delete-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.value-delete-confirm')?.textContent).toContain(
+            'Delete value "M"? 2 entries use it. Their cells will be cleared when you save.',
+        );
+    });
+
+    it('saves an enum edit through updateColumn with the whole enum values array preserving ids', async () => {
+        const { fixture, host, changed } = await renderModal({
+            columns: [...defaultColumns, conditionColumn],
+        });
+
+        columnRows(host)[3].querySelector<HTMLButtonElement>('.column-open-button')!.click();
+        fixture.detectChanges();
+
+        typeInto(fixture, enumValueInputs(host)[1], 'Very Good');
+        enumValueRows(host)[1].querySelector<HTMLButtonElement>('.value-up-button')!.click();
+        fixture.detectChanges();
+        submitColumnForm(fixture, host);
+        await settle(fixture);
+
+        expect(library.updateColumn).toHaveBeenCalledWith('column-4', {
+            label: 'Condition',
+            enumValues: [
+                { id: 'vg', label: 'Very Good' },
+                { id: 'm', label: 'M' },
+            ],
+        });
+        expect(changed).toHaveBeenCalledTimes(1);
+        expect(host.querySelector('app-column-form')).toBeNull();
+    });
+
+    it('creates an enum column with the values from the editor', async () => {
+        const { fixture, host, changed } = await renderModal();
+
+        host.querySelector<HTMLButtonElement>('.add-column-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#column-form-label')!, 'Condition');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#column-form-type')!, 'enum');
+        host.querySelector<HTMLButtonElement>('.add-value-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.add-value-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, enumValueInputs(host)[0], ' M ');
+        typeInto(fixture, enumValueInputs(host)[1], ' VG ');
+        submitColumnForm(fixture, host);
+        await settle(fixture);
+
+        expect(library.createColumn).toHaveBeenCalledWith('collection-1', {
+            label: 'Condition',
+            dataType: 'enum',
+            enumValues: [
+                { id: expect.any(String), label: 'M' },
+                { id: expect.any(String), label: 'VG' },
+            ],
+        });
+        const values = library.createColumn.mock.calls[0][1].enumValues;
+        expect(values[0].id).toBeTruthy();
+        expect(values[0].id).not.toBe(values[1].id);
+        expect(changed).toHaveBeenCalledTimes(1);
+    });
+
+    it('dismisses a value delete confirmation with Escape before backing out of the column form', async () => {
+        const { fixture, host, closed } = await renderModal({
+            columns: [...defaultColumns, conditionColumn],
+        });
+
+        columnRows(host)[3].querySelector<HTMLButtonElement>('.column-open-button')!.click();
+        fixture.detectChanges();
+        enumValueRows(host)[0].querySelector<HTMLButtonElement>('.value-delete-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.value-delete-confirm')).not.toBeNull();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(host.querySelector('.value-delete-confirm')).toBeNull();
+        expect(host.querySelector('app-column-form')).not.toBeNull();
+        expect(closed).not.toHaveBeenCalled();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(host.querySelector('app-column-form')).toBeNull();
+        expect(closed).not.toHaveBeenCalled();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(closed).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the enum form open with a quiet error when updateColumn rejects', async () => {
+        library.updateColumn.mockRejectedValueOnce(new Error('storage failed'));
+        const { fixture, host, changed } = await renderModal({
+            columns: [...defaultColumns, conditionColumn],
+        });
+
+        columnRows(host)[3].querySelector<HTMLButtonElement>('.column-open-button')!.click();
+        fixture.detectChanges();
+        submitColumnForm(fixture, host);
+        await settle(fixture);
+
+        expect(host.querySelector('app-column-form')).not.toBeNull();
+        expect(host.querySelector('app-column-form .form-error')?.textContent)
+            .toContain('Could not save this column.');
+        expect(changed).not.toHaveBeenCalled();
     });
 });

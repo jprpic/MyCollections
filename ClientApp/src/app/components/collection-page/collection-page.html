@@ -94,6 +94,7 @@
             <app-collection-definition-modal
                 [collection]="view.collection"
                 [columns]="view.columns"
+                [entries]="entries()"
                 (changed)="onDefinitionChanged()"
                 (deleted)="onDefinitionDeleted()"
                 (closed)="closeDefinition()"

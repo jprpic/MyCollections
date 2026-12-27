@@ -140,6 +140,13 @@ describe('toDraftValue', () => {
         expect(toDraftValue(column('date'), '2026-12-27')).toBe('2026-12-27');
         expect(toDraftValue(column('enum'), 'nm')).toBe('nm');
     });
+
+    it('keeps a valid enum id and returns blank for a stale id or missing enum values', () => {
+        expect(toDraftValue(column('enum'), 'm')).toBe('m');
+        expect(toDraftValue(column('enum'), 'gone')).toBe('');
+        expect(toDraftValue(column('enum', { enumValues: null }), 'm')).toBe('');
+        expect(toDraftValue(column('enum', { enumValues: [] }), 'm')).toBe('');
+    });
 });
 
 describe('buildEntryValues', () => {

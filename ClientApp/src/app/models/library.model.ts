@@ -2,7 +2,7 @@ export type CollectionVisibility = 'private' | 'public';
 
 export type ColumnDataType = 'text' | 'number' | 'decimal' | 'enum' | 'date' | 'bool';
 
-export type ColumnCreateDataType = 'text' | 'number' | 'decimal' | 'date' | 'bool';
+export type ColumnCreateDataType = 'text' | 'number' | 'decimal' | 'enum' | 'date' | 'bool';
 
 export interface ColumnEnumValue {
     id: string;
@@ -88,21 +88,25 @@ export type DeleteCollectionResult = { status: 'deleted' } | { status: 'not-foun
 export interface CreateColumnInput {
     label: string;
     dataType: ColumnCreateDataType;
+    enumValues?: ColumnEnumValue[];
 }
 
 export type CreateColumnResult =
     | { status: 'created'; column: Column }
     | { status: 'invalid-label' }
     | { status: 'invalid-type' }
+    | { status: 'invalid-enum-values' }
     | { status: 'collection-not-found' };
 
 export interface UpdateColumnInput {
     label: string;
+    enumValues?: ColumnEnumValue[];
 }
 
 export type UpdateColumnResult =
     | { status: 'saved'; column: Column }
     | { status: 'invalid-label' }
+    | { status: 'invalid-enum-values' }
     | { status: 'not-found' };
 
 export type DeleteColumnResult =

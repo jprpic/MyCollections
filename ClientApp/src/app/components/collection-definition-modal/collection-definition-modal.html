@@ -176,6 +176,7 @@
         } @else {
             <app-column-form
                 [column]="editingColumn()"
+                [entries]="entries()"
                 [busy]="busy()"
                 [errorMessage]="errorMessage()"
                 (saved)="saveColumn($event)"

@@ -90,6 +90,7 @@ describe('CollectionPageComponent', () => {
         deleteEntry: ReturnType<typeof vi.fn<(entryId: string) => Promise<DeleteEntryResult>>>;
         updateCollection: ReturnType<typeof vi.fn>;
         deleteCollection: ReturnType<typeof vi.fn>;
+        updateColumn: ReturnType<typeof vi.fn>;
     };
     let isWide: WritableSignal<boolean>;
 
@@ -105,6 +106,7 @@ describe('CollectionPageComponent', () => {
             deleteEntry: vi.fn(async () => ({ status: 'not-found' })),
             updateCollection: vi.fn(async () => ({ status: 'not-found' })),
             deleteCollection: vi.fn(async () => ({ status: 'not-found' })),
+            updateColumn: vi.fn(async () => ({ status: 'not-found' })),
         };
         isWide = signal(false);
         await TestBed.configureTestingModule({
@@ -535,5 +537,133 @@ describe('CollectionPageComponent', () => {
 
         expect(host.querySelector('app-collection-definition-modal')).toBeNull();
         expect(host.querySelector('.collection-name')?.textContent).toContain('Books');
+    });
+
+    const conditionColumn: Column = {
+        id: 'column-3',
+        collectionId: 'collection-1',
+        label: 'Condition',
+        dataType: 'enum',
+        position: 3,
+        enumValues: [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }],
+        createdAt: '2026-12-27T10:00:00.000Z',
+    };
+
+    it('passes the page entries into the definition modal values editor', async () => {
+        const details: CollectionDetails = {
+            collection: collectionDetails().collection,
+            columns: [...collectionDetails().columns, conditionColumn],
+        };
+        library.getCollection.mockResolvedValue(details);
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+
+        const columnButtons = Array.from(
+            host.querySelectorAll<HTMLButtonElement>(
+                'app-collection-definition-modal .column-open-button',
+            ),
+        );
+        columnButtons[2].click();
+        fixture.detectChanges();
+
+        host.querySelector<HTMLButtonElement>(
+            'app-collection-definition-modal .value-delete-button',
+        )!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector(
+            'app-collection-definition-modal .value-delete-confirm',
+        )?.textContent).toContain(
+            'Delete value "M"? 1 entry uses it. Its cell will be cleared when you save.',
+        );
+    });
+
+    it('shows renamed enum labels and cleared cells in place after an enum save', async () => {
+        isWide.set(true);
+        const baseDetails = collectionDetails();
+        const initialDetails: CollectionDetails = {
+            collection: baseDetails.collection,
+            columns: [...baseDetails.columns, conditionColumn],
+        };
+        const updatedEnumColumn: Column = {
+            ...conditionColumn,
+            enumValues: [{ id: 'vg', label: 'Very Good' }],
+        };
+        const updatedDetails: CollectionDetails = {
+            collection: baseDetails.collection,
+            columns: [...baseDetails.columns, updatedEnumColumn],
+        };
+        library.getCollection
+            .mockResolvedValueOnce(initialDetails)
+            .mockResolvedValueOnce(updatedDetails);
+        library.listEntries
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+                entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'vg' }),
+            ])
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Dark Side' }),
+                entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'vg' }),
+            ]);
+        library.updateColumn.mockResolvedValueOnce({
+            status: 'saved',
+            column: updatedEnumColumn,
+        });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        const columnButtons = Array.from(
+            host.querySelectorAll<HTMLButtonElement>(
+                'app-collection-definition-modal .column-open-button',
+            ),
+        );
+        columnButtons[2].click();
+        fixture.detectChanges();
+
+        const inputs = Array.from(
+            host.querySelectorAll<HTMLInputElement>(
+                'app-collection-definition-modal .value-label-input',
+            ),
+        );
+        typeInto(fixture, inputs[1], 'Very Good');
+        host.querySelectorAll<HTMLButtonElement>(
+            'app-collection-definition-modal .value-delete-button',
+        )[0].click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>(
+            'app-collection-definition-modal .confirm-delete-value-button',
+        )!.click();
+        fixture.detectChanges();
+        host.querySelector('app-collection-definition-modal app-column-form form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.updateColumn).toHaveBeenCalledWith('column-3', {
+            label: 'Condition',
+            enumValues: [{ id: 'vg', label: 'Very Good' }],
+        });
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+
+        const rows = Array.from(host.querySelectorAll('.collection-table tbody tr.entry-row'));
+        expect(rows).toHaveLength(2);
+        expect(Array.from(rows[0].querySelectorAll('td')).map((cell) => cell.textContent?.trim()))
+            .toEqual(['Dark Side', '', '']);
+        expect(Array.from(rows[1].querySelectorAll('td')).map((cell) => cell.textContent?.trim()))
+            .toEqual(['Wish', '', 'Very Good']);
+
+        isWide.set(false);
+        fixture.detectChanges();
+        const cards = Array.from(host.querySelectorAll<HTMLButtonElement>('.entry-card'));
+        expect(cards).toHaveLength(2);
+        expect(cards[0].querySelectorAll('.entry-card-line')).toHaveLength(0);
+        expect(cards[1].querySelector('.entry-card-value')?.textContent).toContain('Very Good');
     });
 });

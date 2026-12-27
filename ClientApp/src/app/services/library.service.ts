@@ -30,7 +30,9 @@ import {
     COLUMN_CREATE_TYPES,
     canDeleteColumn,
     compareColumnOrder,
+    enumValuesEqual,
     nextColumnPosition,
+    normalizeEnumValues,
     reorderColumns,
 } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
@@ -428,6 +430,12 @@ export class LibraryService {
         if (!label) return { status: 'invalid-label' };
         if (!columnCreateTypes.includes(input.dataType)) return { status: 'invalid-type' };
 
+        let enumValues: ColumnEnumValue[] | null = null;
+        if (input.dataType === 'enum') {
+            enumValues = normalizeEnumValues(input.enumValues ?? []);
+            if (enumValues === null) return { status: 'invalid-enum-values' };
+        }
+
         const columnRecords = await this.repository.readLive(ownerId, 'column');
         const siblings = mapColumns(columnRecords, collectionId);
         const position = nextColumnPosition(siblings);
@@ -439,7 +447,7 @@ export class LibraryService {
             label,
             dataType: input.dataType,
             position,
-            enumValues: null,
+            enumValues,
             createdAt,
         };
 
@@ -452,7 +460,7 @@ export class LibraryService {
                     label,
                     dataType: input.dataType,
                     position,
-                    enumValues: null,
+                    enumValues,
                     createdAt,
                 },
             },
@@ -469,14 +477,60 @@ export class LibraryService {
         if (!label) return { status: 'invalid-label' };
 
         const current = mapColumn(record);
-        if (label === current.label) {
-            return { status: 'saved', column: current };
+        if (current.dataType !== 'enum') {
+            if (label === current.label) {
+                return { status: 'saved', column: current };
+            }
+            await this.repository.apply(ownerId, {
+                patches: [{ entityType: 'column', id: columnId, field: 'label', value: label }],
+            });
+            return { status: 'saved', column: { ...current, label } };
         }
 
-        await this.repository.apply(ownerId, {
-            patches: [{ entityType: 'column', id: columnId, field: 'label', value: label }],
-        });
-        return { status: 'saved', column: { ...current, label } };
+        const currentValues = current.enumValues ?? [];
+        let nextValues = currentValues;
+        if (input.enumValues !== undefined) {
+            const normalized = normalizeEnumValues(input.enumValues);
+            if (normalized === null) return { status: 'invalid-enum-values' };
+            nextValues = normalized;
+        }
+
+        const patches: EntityPatch[] = [];
+        if (label !== current.label) {
+            patches.push({ entityType: 'column', id: columnId, field: 'label', value: label });
+        }
+        const valuesChanged = !enumValuesEqual(currentValues, nextValues);
+        if (valuesChanged) {
+            patches.push({
+                entityType: 'column',
+                id: columnId,
+                field: 'enumValues',
+                value: nextValues,
+            });
+            const nextIds = new Set(nextValues.map((value) => value.id));
+            const removedIds = new Set(
+                currentValues.map((value) => value.id).filter((id) => !nextIds.has(id)),
+            );
+            if (removedIds.size > 0) {
+                const cellRecords = await this.repository.readLive(ownerId, 'entry_value');
+                for (const cell of cellRecords) {
+                    if (asString(cell.fields['columnId']) !== columnId) continue;
+                    const value = cell.fields['value'];
+                    if (typeof value !== 'string' || !removedIds.has(value)) continue;
+                    patches.push({
+                        entityType: 'entry_value',
+                        id: cell.id,
+                        field: 'value',
+                        value: null,
+                    });
+                }
+            }
+        }
+
+        if (patches.length > 0) {
+            await this.repository.apply(ownerId, { patches });
+        }
+        return { status: 'saved', column: { ...current, label, enumValues: nextValues } };
     }
 
     async deleteColumn(columnId: string): Promise<DeleteColumnResult> {

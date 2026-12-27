@@ -398,4 +398,33 @@ describe('RowFormComponent', () => {
         submit(fixture, host);
         expect(saved).toHaveBeenCalledWith({ number: 1973 });
     });
+
+    it('renders enum choices in the stored enum values order', async () => {
+        const columns: Column[] = [
+            column('text', 'Name', 'text', 1),
+            column('enum', 'Condition', 'enum', 2, [{ id: 'vg', label: 'VG' }, { id: 'm', label: 'M' }]),
+        ];
+        const { host } = await renderForm({ columns });
+
+        const select = host.querySelector<HTMLSelectElement>('#row-form-field-enum')!;
+        expect(Array.from(select.options).map((option) => option.value)).toEqual(['', 'vg', 'm']);
+        expect(Array.from(select.options).map((option) => option.textContent?.trim()))
+            .toEqual(['', 'VG', 'M']);
+    });
+
+    it('selects the blank choice for a stale enum id and omits it when saving another change', async () => {
+        const { fixture, host, saved } = await renderForm({
+            mode: 'edit',
+            initialValues: { text: 'Dark Side', enum: 'gone' },
+        });
+
+        const select = host.querySelector<HTMLSelectElement>('#row-form-field-enum')!;
+        expect(select.value).toBe('');
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-text')!, 'Wish');
+        submit(fixture, host);
+
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(saved).toHaveBeenCalledWith({ text: 'Wish' });
+    });
 });
