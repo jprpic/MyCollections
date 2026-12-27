@@ -1,0 +1,69 @@
+<div class="column-form">
+    <header class="column-form-header">
+        <button
+            type="button"
+            class="back-button"
+            aria-label="Back to columns"
+            [disabled]="busy()"
+            (click)="goBack()"
+        ><span aria-hidden="true">&larr;</span></button>
+        <h3>{{ isEdit() ? 'Edit column' : 'Add column' }}</h3>
+    </header>
+
+    <form class="column-form-body" novalidate (submit)="submit($event)">
+        <label class="form-field" for="column-form-label">
+            Label
+            <input
+                #labelInput
+                id="column-form-label"
+                type="text"
+                autocomplete="off"
+                [value]="label()"
+                [disabled]="busy()"
+                [attr.aria-invalid]="labelError() ? 'true' : null"
+                [attr.aria-describedby]="labelError() ? 'column-form-label-error' : null"
+                (input)="onLabelInput($any($event.target).value)"
+            >
+        </label>
+        @if (labelError(); as message) {
+            <p id="column-form-label-error" class="field-message" role="status">{{ message }}</p>
+        }
+
+        @if (isEdit()) {
+            <div class="readonly-type">
+                <span class="form-label">Data type</span>
+                <p class="readonly-type-value">{{ dataTypeLabel() }}</p>
+                <p class="type-hint">
+                    The data type can't be changed. Delete this column and add a new one to change its type.
+                </p>
+            </div>
+        } @else {
+            <label class="form-field" for="column-form-type">
+                Data type
+                <select
+                    id="column-form-type"
+                    [value]="dataType()"
+                    [disabled]="busy()"
+                    (change)="onTypeChange($any($event.target).value)"
+                >
+                    @for (type of createTypes; track type.dataType) {
+                        <option
+                            [value]="type.dataType"
+                            [selected]="dataType() === type.dataType"
+                        >{{ type.label }}</option>
+                    }
+                </select>
+            </label>
+        }
+
+        @if (errorMessage(); as message) {
+            <p class="form-error" role="alert">{{ message }}</p>
+        }
+
+        <div class="form-actions">
+            <button type="submit" class="save-button" [disabled]="busy()">
+                {{ busy() ? 'Saving…' : 'Save' }}
+            </button>
+        </div>
+    </form>
+</div>

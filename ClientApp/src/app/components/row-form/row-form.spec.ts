@@ -316,4 +316,86 @@ describe('RowFormComponent', () => {
         expect(cancelled).not.toHaveBeenCalled();
         expect(deleted).not.toHaveBeenCalled();
     });
+
+    it('rejects a fractional number inline with nothing emitted', async () => {
+        const { fixture, host, saved } = await renderForm();
+        const numberInput = host.querySelector<HTMLInputElement>('#row-form-field-number')!;
+
+        typeInto(fixture, numberInput, '2.5');
+        submit(fixture, host);
+
+        expect(saved).not.toHaveBeenCalled();
+        expect(host.querySelector('#row-form-field-number-error')?.textContent)
+            .toBe('Enter a whole number.');
+        expect(numberInput.getAttribute('aria-invalid')).toBe('true');
+    });
+
+    it('rejects a decimal with more than six places inline with nothing emitted', async () => {
+        const { fixture, host, saved } = await renderForm();
+        const decimalInput = host.querySelector<HTMLInputElement>('#row-form-field-decimal')!;
+
+        typeInto(fixture, decimalInput, '1.2345678');
+        submit(fixture, host);
+
+        expect(saved).not.toHaveBeenCalled();
+        expect(host.querySelector('#row-form-field-decimal-error')?.textContent)
+            .toBe('Enter a number with up to 6 decimal places.');
+        expect(decimalInput.getAttribute('aria-invalid')).toBe('true');
+    });
+
+    it('emits valid whole, decimal, date, and bool values together', async () => {
+        const { fixture, host, saved } = await renderForm();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-number')!, '1973');
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-decimal')!, '9.99');
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-date')!, '1973-03-01');
+        const checkbox = host.querySelector<HTMLInputElement>('#row-form-field-bool')!;
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+
+        submit(fixture, host);
+
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(saved).toHaveBeenCalledWith({
+            number: 1973,
+            decimal: 9.99,
+            date: '1973-03-01',
+            bool: true,
+        });
+    });
+
+    it('rejects an impossible date inline with nothing emitted', async () => {
+        const { fixture, host, saved } = await renderForm();
+        const dateInput = host.querySelector<HTMLInputElement>('#row-form-field-date')!;
+        let raw = '2026-02-30';
+        Object.defineProperty(dateInput, 'value', {
+            configurable: true,
+            get: () => raw,
+            set: (value: string) => { raw = value; },
+        });
+        dateInput.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        submit(fixture, host);
+
+        expect(saved).not.toHaveBeenCalled();
+        expect(host.querySelector('#row-form-field-date-error')?.textContent)
+            .toBe('Enter a valid date (YYYY-MM-DD).');
+    });
+
+    it('clears a field inline error when the field is edited', async () => {
+        const { fixture, host, saved } = await renderForm();
+        const numberInput = host.querySelector<HTMLInputElement>('#row-form-field-number')!;
+
+        typeInto(fixture, numberInput, '2.5');
+        submit(fixture, host);
+        expect(host.querySelector('#row-form-field-number-error')).not.toBeNull();
+
+        typeInto(fixture, numberInput, '1973');
+        expect(host.querySelector('#row-form-field-number-error')).toBeNull();
+
+        submit(fixture, host);
+        expect(saved).toHaveBeenCalledWith({ number: 1973 });
+    });
 });

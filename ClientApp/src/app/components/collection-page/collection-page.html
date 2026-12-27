@@ -13,9 +13,14 @@
                     <p class="collection-description">{{ view.collection.description }}</p>
                 }
             </div>
-            <button type="button" class="add-entry-button" (click)="openAddEntry()">
-                Add entry
-            </button>
+            <div class="collection-actions">
+                <button type="button" class="edit-table-button" (click)="openDefinition()">
+                    Edit table
+                </button>
+                <button type="button" class="add-entry-button" (click)="openAddEntry()">
+                    Add entry
+                </button>
+            </div>
         </header>
 
         @if (layout.isWide()) {
@@ -83,6 +88,16 @@
                 (deleted)="deleteEntry()"
                 (cancelled)="cancelRowForm()"
             ></app-row-form>
+        }
+
+        @if (definitionOpen()) {
+            <app-collection-definition-modal
+                [collection]="view.collection"
+                [columns]="view.columns"
+                (changed)="onDefinitionChanged()"
+                (deleted)="onDefinitionDeleted()"
+                (closed)="closeDefinition()"
+            ></app-collection-definition-modal>
         }
     </section>
 }

@@ -42,20 +42,22 @@ Design: [Entries in the row form](./entries-in-the-row-form-implementation-desig
 
 ## Edit table with typed columns
 
+Design: [Edit table with typed columns](./edit-table-with-typed-columns-implementation-design.md)
+
 **Why:** Collections need user-defined columns they can change at any time, without the collection screen turning into a spreadsheet admin tool.
 
 **What to build:** An "Edit table" action opens the collection definition modal. It edits the collection's name and description, and lists the columns in order — one row per column showing label, data type, order number starting at 1, up/down reorder, and delete. Tapping a column row opens the column form; a back arrow returns to the list. Below the last column is "Add column", which opens the same form blank and places the new column last. The column form collects a label (non-blank) and, on create, a data type from text, number, decimal, date, and bool; on edit the type is read-only with a hint to delete and re-add. Reorder uses up/down arrows and rewrites positions as 1..n; simultaneous reorders resolve by position then creation time and normalize on the next reorder. Deleting a column requires a confirmation, deletes its values, and the last remaining column cannot be deleted. Deleting the collection from the modal requires a confirmation warning that its entries go too. The row form gains the typed inputs and validation: whole numbers for number, finite decimals with at most 6 decimal places for decimal, a calendar date input (YYYY-MM-DD, no timezone shift) for date, and a checkbox for bool where a missing value reads as unchecked; invalid input is rejected inline before anything is written to the outbox.
 
 **Blocked by:** Entries in the row form
 
-- [ ] "Edit table" opens the modal showing name, description, and the ordered column list with label, type, order number from 1, up/down arrows, and delete.
-- [ ] Tapping a column row opens its form; the back arrow returns to the list; "Add column" opens the form blank and appends the column last.
-- [ ] The column form requires a non-blank label and offers text, number, decimal, date, and bool on create; on edit the type is read-only with the delete-and-re-add hint.
-- [ ] Reordering with the arrows rewrites positions to 1..n; duplicate positions render deterministically by position then creation time.
-- [ ] Deleting a column asks for confirmation, removes its cell values, and the last column cannot be deleted.
-- [ ] The collection name and description are editable and persisted; deleting the collection asks for confirmation stating the entries go too.
-- [ ] The row form renders the right input for each type, validates values before queuing anything, and shows an inline message on an invalid number, decimal, or date.
-- [ ] Rendered tests cover the list → form → back flow, add/reorder/delete, the last-column guard, type immutability, and typed row-form validation.
+- [x] "Edit table" opens the modal showing name, description, and the ordered column list with label, type, order number from 1, up/down arrows, and delete.
+- [x] Tapping a column row opens its form; the back arrow returns to the list; "Add column" opens the form blank and appends the column last.
+- [x] The column form requires a non-blank label and offers text, number, decimal, date, and bool on create; on edit the type is read-only with the delete-and-re-add hint.
+- [x] Reordering with the arrows rewrites positions to 1..n; duplicate positions render deterministically by position then creation time.
+- [x] Deleting a column asks for confirmation, removes its cell values, and the last column cannot be deleted.
+- [x] The collection name and description are editable and persisted; deleting the collection asks for confirmation stating the entries go too.
+- [x] The row form renders the right input for each type, validates values before queuing anything, and shows an inline message on an invalid number, decimal, or date.
+- [x] Rendered tests cover the list → form → back flow, add/reorder/delete, the last-column guard, type immutability, and typed row-form validation.
 
 ## Enum columns and the values editor
 

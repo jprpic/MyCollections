@@ -58,6 +58,34 @@
     line-height: 1.55;
 }
 
+.collection-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.edit-table-button {
+    flex: 0 0 auto;
+    min-height: 46px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0 20px;
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: .88rem;
+    font-weight: 700;
+    box-shadow: var(--card-shadow);
+    cursor: pointer;
+    transition: color .16s ease, border-color .16s ease;
+}
+
+.edit-table-button:hover {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
 .add-entry-button {
     flex: 0 0 auto;
     min-height: 46px;
@@ -226,13 +254,14 @@
         flex-direction: column;
     }
 
-    .add-entry-button {
-        justify-self: start;
+    .collection-actions {
+        justify-content: flex-start;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .back-link,
+    .edit-table-button,
     .add-entry-button,
     .entry-row,
     .entry-card {

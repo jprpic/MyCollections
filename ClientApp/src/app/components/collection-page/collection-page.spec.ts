@@ -88,6 +88,8 @@ describe('CollectionPageComponent', () => {
         createEntry: ReturnType<typeof vi.fn<(collectionId: string, values: CellValues) => Promise<CreateEntryResult>>>;
         updateEntry: ReturnType<typeof vi.fn<(entryId: string, values: CellValues) => Promise<UpdateEntryResult>>>;
         deleteEntry: ReturnType<typeof vi.fn<(entryId: string) => Promise<DeleteEntryResult>>>;
+        updateCollection: ReturnType<typeof vi.fn>;
+        deleteCollection: ReturnType<typeof vi.fn>;
     };
     let isWide: WritableSignal<boolean>;
 
@@ -101,6 +103,8 @@ describe('CollectionPageComponent', () => {
             createEntry: vi.fn(async () => ({ status: 'empty' })),
             updateEntry: vi.fn(async () => ({ status: 'not-found' })),
             deleteEntry: vi.fn(async () => ({ status: 'not-found' })),
+            updateCollection: vi.fn(async () => ({ status: 'not-found' })),
+            deleteCollection: vi.fn(async () => ({ status: 'not-found' })),
         };
         isWide = signal(false);
         await TestBed.configureTestingModule({
@@ -396,6 +400,140 @@ describe('CollectionPageComponent', () => {
         await settle(fixture);
 
         expect(host.querySelector('app-row-form')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Books');
+    });
+
+    it('opens the Edit table modal with the current collection and columns', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+
+        const modal = host.querySelector('app-collection-definition-modal');
+        expect(modal).not.toBeNull();
+        expect(modal!.querySelector<HTMLInputElement>('#definition-name')!.value).toBe('Vinyls');
+        expect(modal!.querySelector<HTMLTextAreaElement>('#definition-description')!.value)
+            .toBe('Records I own');
+        expect(Array.from(modal!.querySelectorAll('.column-open-button'))
+            .map((button) => button.textContent?.trim())).toEqual(['Name', 'Artist']);
+    });
+
+    it('closes an open row form when Edit table is opened', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+    });
+
+    it('reloads details and entries in place after the modal saves changes', async () => {
+        const updatedDetails: CollectionDetails = {
+            collection: { ...collectionDetails().collection, name: 'Records' },
+            columns: [
+                { ...nameColumn, collectionId: 'collection-1' },
+                { ...artistColumn, collectionId: 'collection-1' },
+                {
+                    id: 'column-3',
+                    collectionId: 'collection-1',
+                    label: 'Year',
+                    dataType: 'number',
+                    position: 3,
+                    enumValues: null,
+                    createdAt: '2026-12-27T10:00:00.000Z',
+                },
+            ],
+        };
+        isWide.set(true);
+        library.getCollection
+            .mockResolvedValueOnce(collectionDetails())
+            .mockResolvedValueOnce(updatedDetails);
+        library.listEntries
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([entryRow('entry-new', { 'column-1': 'New Record' })]);
+        library.updateCollection.mockResolvedValue({
+            status: 'saved',
+            collection: updatedDetails.collection,
+        });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        const nameInput = host.querySelector<HTMLInputElement>('#definition-name')!;
+        typeInto(fixture, nameInput, 'Records');
+        host.querySelector('.collection-details-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
+            name: 'Records',
+            description: 'Records I own',
+        });
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Records');
+        expect(Array.from(host.querySelectorAll('.collection-table th'))
+            .map((header) => header.textContent?.trim())).toEqual(['Name', 'Artist', 'Year']);
+        expect(host.querySelector('.entry-row')?.textContent).toContain('New Record');
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+    });
+
+    it('closes the modal and navigates home when the collection is deleted', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.deleteCollection.mockResolvedValue({ status: 'deleted' });
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.delete-collection-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.confirm-delete-collection-button')!.click();
+        await settle(fixture);
+
+        expect(library.deleteCollection).toHaveBeenCalledWith('collection-1');
+        expect(router.url).toBe('/');
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(host.querySelector('.test-home-route')).not.toBeNull();
+    });
+
+    it('closes the modal without navigating when Closed is clicked', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.close-button')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
+        expect(router.url).toBe('/collections/collection-1');
+    });
+
+    it('closes the modal when the route collection id changes', async () => {
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-1'
+                ? collectionDetails('collection-1', 'Vinyls')
+                : collectionDetails('collection-2', 'Books', null),
+        );
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+
+        await router.navigateByUrl('/collections/collection-2');
+        await settle(fixture);
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
         expect(host.querySelector('.collection-name')?.textContent).toContain('Books');
     });
 });

@@ -1,0 +1,186 @@
+<div class="definition-backdrop">
+    <section
+        class="definition-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="definition-title"
+    >
+        <header class="definition-header">
+            <h2 id="definition-title">Edit table</h2>
+            <button
+                type="button"
+                class="close-button"
+                aria-label="Close"
+                [disabled]="busy()"
+                (click)="close()"
+            >&times;</button>
+        </header>
+
+        @if (view() === 'list') {
+            <div class="definition-list">
+                <form class="collection-details-form" novalidate (submit)="saveDetails($event)">
+                    <div class="details-grid">
+                        <label class="form-field" for="definition-name">
+                            Name
+                            <input
+                                id="definition-name"
+                                type="text"
+                                autocomplete="off"
+                                [value]="nameDraft()"
+                                [disabled]="busy()"
+                                [attr.aria-invalid]="nameError() ? 'true' : null"
+                                [attr.aria-describedby]="nameError() ? 'definition-name-error' : null"
+                                (input)="onNameInput($any($event.target).value)"
+                            >
+                        </label>
+                        <label class="form-field" for="definition-description">
+                            Description <span class="optional-label">(optional)</span>
+                            <textarea
+                                id="definition-description"
+                                rows="2"
+                                [value]="descriptionDraft()"
+                                [disabled]="busy()"
+                                (input)="onDescriptionInput($any($event.target).value)"
+                            ></textarea>
+                        </label>
+                    </div>
+                    @if (nameError(); as message) {
+                        <p id="definition-name-error" class="field-message" role="status">{{ message }}</p>
+                    }
+                    <div class="details-actions">
+                        <button type="submit" class="save-details-button" [disabled]="busy()">
+                            {{ busy() ? 'Saving…' : 'Save details' }}
+                        </button>
+                    </div>
+                </form>
+
+                <section class="columns-section" aria-labelledby="columns-heading">
+                    <h3 id="columns-heading" class="section-title">Columns</h3>
+                    <ul class="column-list">
+                        @for (
+                            column of orderedColumns();
+                            track column.id;
+                            let index = $index;
+                            let first = $first;
+                            let last = $last
+                        ) {
+                            <li class="column-row">
+                                <div class="column-row-main">
+                                    <span class="column-order">{{ index + 1 }}</span>
+                                    <button
+                                        type="button"
+                                        class="column-open-button"
+                                        [disabled]="busy()"
+                                        (click)="openEditColumn(column)"
+                                    >{{ column.label }}</button>
+                                    <span class="column-type">{{ typeLabel(column.dataType) }}</span>
+                                    <span class="column-row-actions">
+                                        <button
+                                            type="button"
+                                            class="column-up-button"
+                                            aria-label="Move column up"
+                                            [disabled]="busy() || first"
+                                            (click)="moveColumn(column, 'up')"
+                                        >&uarr;</button>
+                                        <button
+                                            type="button"
+                                            class="column-down-button"
+                                            aria-label="Move column down"
+                                            [disabled]="busy() || last"
+                                            (click)="moveColumn(column, 'down')"
+                                        >&darr;</button>
+                                        @if (canDeleteColumns()) {
+                                            <button
+                                                type="button"
+                                                class="column-delete-button"
+                                                [disabled]="busy()"
+                                                (click)="requestDeleteColumn(column)"
+                                            >Delete</button>
+                                        }
+                                    </span>
+                                </div>
+                                @if (confirmingColumnDeleteId() === column.id) {
+                                    <div
+                                        class="column-delete-confirm"
+                                        role="group"
+                                        aria-label="Confirm delete column"
+                                    >
+                                        <p class="confirm-text">
+                                            Delete column "{{ column.label }}"? Its values will be removed.
+                                        </p>
+                                        <div class="confirm-actions">
+                                            <button
+                                                type="button"
+                                                class="keep-column-button"
+                                                [disabled]="busy()"
+                                                (click)="cancelDeleteColumn()"
+                                            >Keep column</button>
+                                            <button
+                                                type="button"
+                                                class="confirm-delete-column-button"
+                                                [disabled]="busy()"
+                                                (click)="confirmDeleteColumn(column)"
+                                            >Delete column</button>
+                                        </div>
+                                    </div>
+                                }
+                            </li>
+                        }
+                    </ul>
+                    <button
+                        type="button"
+                        class="add-column-button"
+                        [disabled]="busy()"
+                        (click)="openAddColumn()"
+                    >Add column</button>
+                </section>
+
+                <section class="danger-zone">
+                    <button
+                        type="button"
+                        class="delete-collection-button"
+                        [disabled]="busy()"
+                        (click)="requestDeleteCollection()"
+                    >Delete collection</button>
+                    @if (confirmingCollectionDelete()) {
+                        <div
+                            class="collection-delete-confirm"
+                            role="group"
+                            aria-label="Confirm delete collection"
+                        >
+                            <p class="confirm-text">
+                                Delete this collection? Its entries and columns will be deleted too.
+                            </p>
+                            <div class="confirm-actions">
+                                <button
+                                    type="button"
+                                    class="keep-collection-button"
+                                    [disabled]="busy()"
+                                    (click)="cancelDeleteCollection()"
+                                >Keep collection</button>
+                                <button
+                                    type="button"
+                                    class="confirm-delete-collection-button"
+                                    [disabled]="busy()"
+                                    (click)="confirmDeleteCollection()"
+                                >Delete collection</button>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                @if (errorMessage(); as message) {
+                    <p class="definition-error" role="alert">{{ message }}</p>
+                }
+            </div>
+        } @else {
+            <app-column-form
+                [column]="editingColumn()"
+                [busy]="busy()"
+                [errorMessage]="errorMessage()"
+                (saved)="saveColumn($event)"
+                (back)="backToList()"
+            ></app-column-form>
+        }
+    </section>
+</div>

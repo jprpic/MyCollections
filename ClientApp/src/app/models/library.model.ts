@@ -2,6 +2,8 @@ export type CollectionVisibility = 'private' | 'public';
 
 export type ColumnDataType = 'text' | 'number' | 'decimal' | 'enum' | 'date' | 'bool';
 
+export type ColumnCreateDataType = 'text' | 'number' | 'decimal' | 'date' | 'bool';
+
 export interface ColumnEnumValue {
     id: string;
     label: string;
@@ -69,4 +71,46 @@ export type UpdateEntryResult =
 
 export type DeleteEntryResult =
     | { status: 'deleted' }
+    | { status: 'not-found' };
+
+export interface UpdateCollectionInput {
+    name: string;
+    description?: string | null;
+}
+
+export type UpdateCollectionResult =
+    | { status: 'saved'; collection: Collection }
+    | { status: 'invalid-name' }
+    | { status: 'not-found' };
+
+export type DeleteCollectionResult = { status: 'deleted' } | { status: 'not-found' };
+
+export interface CreateColumnInput {
+    label: string;
+    dataType: ColumnCreateDataType;
+}
+
+export type CreateColumnResult =
+    | { status: 'created'; column: Column }
+    | { status: 'invalid-label' }
+    | { status: 'invalid-type' }
+    | { status: 'collection-not-found' };
+
+export interface UpdateColumnInput {
+    label: string;
+}
+
+export type UpdateColumnResult =
+    | { status: 'saved'; column: Column }
+    | { status: 'invalid-label' }
+    | { status: 'not-found' };
+
+export type DeleteColumnResult =
+    | { status: 'deleted' }
+    | { status: 'last-column' }
+    | { status: 'not-found' };
+
+export type ReorderColumnResult =
+    | { status: 'reordered'; columns: Column[] }
+    | { status: 'unchanged'; columns: Column[] }
     | { status: 'not-found' };

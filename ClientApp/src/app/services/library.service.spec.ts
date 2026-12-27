@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Collection, Column, CreateCollectionResult } from '../models/library.model';
+import { Collection, Column, ColumnCreateDataType, CreateCollectionResult } from '../models/library.model';
 import { cellValueId } from '../utils/cell-id.utils';
 import { LibraryService } from './library.service';
 import { GUEST_OWNER_ID } from './owner-scope.service';
@@ -749,5 +749,519 @@ describe('LibraryService', () => {
         const list = await library.listCollections();
         const stored: Collection = list.find((collection) => collection.id === created.collection.id)!;
         expect(stored).toEqual(created.collection);
+    });
+});
+
+describe('LibraryService collection and column editing', () => {
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-27T10:00:00.000Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        TestBed.resetTestingModule();
+    });
+
+    async function markSubmitted(databaseName: string, operation: OutboxOperation): Promise<void> {
+        await putRaw<OutboxOperation>(databaseName, 'outbox', {
+            ...operation,
+            submitted: true,
+            operationId: 'ack-operation',
+        });
+    }
+
+    function deletedCollectionRecord(id: string): EntityRecord {
+        return {
+            key: JSON.stringify([GUEST_OWNER_ID, 'collection', id]),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'collection',
+            id,
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted', createdAt: '2026-12-27T10:00:00.000Z' },
+        };
+    }
+
+    function deletedColumnRecord(id: string, collectionId: string): EntityRecord {
+        return {
+            key: JSON.stringify([GUEST_OWNER_ID, 'column', id]),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'column',
+            id,
+            serverRevision: null,
+            deletedLocally: true,
+            fields: {
+                collectionId,
+                label: 'Deleted',
+                dataType: 'text',
+                position: 2,
+                enumValues: null,
+                createdAt: '2026-12-27T10:00:00.000Z',
+            },
+        };
+    }
+
+    it('updateCollection patches only changed fields, coalesces patches, and skips no-ops', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+
+        const first = await library.updateCollection(collectionId, {
+            name: '  Records  ',
+            description: '  New description  ',
+        });
+        expect(first.status).toBe('saved');
+        if (first.status !== 'saved') return;
+        expect(first.collection).toMatchObject({
+            id: collectionId,
+            name: 'Records',
+            description: 'New description',
+        });
+        expect((await repository.getLive(GUEST_OWNER_ID, 'collection', collectionId))?.fields)
+            .toMatchObject({ name: 'Records', description: 'New description' });
+
+        const outboxAfterFirst = await repository.listOutbox(GUEST_OWNER_ID);
+        const firstPatches = outboxAfterFirst.filter((operation) =>
+            operation.entityType === 'collection' && operation.kind === 'patch',
+        );
+        expect(firstPatches.map((operation) => `${operation.field}:${String(operation.value)}`).sort())
+            .toEqual(['description:New description', 'name:Records']);
+        expect(firstPatches.every((operation) => operation.submitted === false)).toBe(true);
+
+        const noop = await library.updateCollection(collectionId, {
+            name: 'Records',
+            description: 'New description',
+        });
+        expect(noop.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterFirst);
+
+        const cleared = await library.updateCollection(collectionId, {
+            name: 'Records',
+            description: '   ',
+        });
+        expect(cleared.status).toBe('saved');
+        if (cleared.status !== 'saved') return;
+        expect(cleared.collection.description).toBeNull();
+
+        const outboxAfterClear = await repository.listOutbox(GUEST_OWNER_ID);
+        const namePatch = outboxAfterClear.find((operation) =>
+            operation.entityType === 'collection' && operation.kind === 'patch' && operation.field === 'name',
+        );
+        const descriptionPatch = outboxAfterClear.find((operation) =>
+            operation.entityType === 'collection'
+            && operation.kind === 'patch'
+            && operation.field === 'description',
+        );
+        expect(namePatch).toMatchObject({ value: 'Records', version: 1 });
+        expect(descriptionPatch).toMatchObject({ value: null, version: 2 });
+    });
+
+    it('updateCollection rejects a blank name and returns not-found for missing or deleted collections', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.updateCollection(collectionId, { name: '   ', description: 'x' }))
+            .toEqual({ status: 'invalid-name' });
+        expect(await library.updateCollection('missing', { name: 'Records' }))
+            .toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(
+            databaseName, 'entities', deletedCollectionRecord('deleted-collection'),
+        );
+        expect(await library.updateCollection('deleted-collection', { name: 'Records' }))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'collection', collectionId))?.fields['name'])
+            .toBe('Vinyls');
+    });
+
+    it('deleteCollection purges an unsubmitted collection with its children and outbox operations', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        const entry = await library.createEntry(collectionId, { [nameColumn.id]: 'Dark Side' });
+        if (entry.status !== 'created') throw new Error('expected created entry');
+
+        expect(await library.deleteCollection(collectionId)).toEqual({ status: 'deleted' });
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'collection', collectionId]),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'column', nameColumn.id]),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'entry', entry.row.entry.id]),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities',
+            JSON.stringify([GUEST_OWNER_ID, 'entry_value', cellValueId(entry.row.entry.id, nameColumn.id)]),
+        )).toBeUndefined();
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+
+    it('deleteCollection tombstones an acknowledged collection and purges its children', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        const entry = await library.createEntry(collectionId, { [nameColumn.id]: 'Dark Side' });
+        if (entry.status !== 'created') throw new Error('expected created entry');
+        const collectionCreate = (await repository.listOutbox(GUEST_OWNER_ID, 'collection'))
+            .find((operation) => operation.kind === 'create')!;
+        await markSubmitted(databaseName, collectionCreate);
+        await library.updateCollection(collectionId, { name: 'Records' });
+
+        expect(await library.deleteCollection(collectionId)).toEqual({ status: 'deleted' });
+        const rawCollection = await getRaw<EntityRecord>(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'collection', collectionId]),
+        );
+        expect(rawCollection?.deletedLocally).toBe(true);
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'column', nameColumn.id]),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify([GUEST_OWNER_ID, 'entry', entry.row.entry.id]),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities',
+            JSON.stringify([GUEST_OWNER_ID, 'entry_value', cellValueId(entry.row.entry.id, nameColumn.id)]),
+        )).toBeUndefined();
+
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        const collectionOperations = outbox.filter((operation) => operation.entityType === 'collection');
+        expect(collectionOperations.map((operation) => operation.kind).sort())
+            .toEqual(['create', 'delete']);
+        expect(collectionOperations.find((operation) => operation.kind === 'create'))
+            .toMatchObject({ submitted: true, operationId: 'ack-operation' });
+        expect(collectionOperations.find((operation) => operation.kind === 'delete'))
+            .toMatchObject({ submitted: false });
+        expect(outbox.filter((operation) => operation.entityType !== 'collection')).toEqual([]);
+    });
+
+    it('deleteCollection returns not-found for missing or deleted collections', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        expect(await library.deleteCollection('missing')).toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(
+            databaseName, 'entities', deletedCollectionRecord('deleted-collection'),
+        );
+        expect(await library.deleteCollection('deleted-collection'))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+
+    it('createColumn appends the column last with one create operation', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const first = await library.createColumn(collectionId, {
+            label: '  Year  ',
+            dataType: 'number',
+        });
+        expect(first.status).toBe('created');
+        if (first.status !== 'created') return;
+        expect(first.column).toMatchObject({
+            collectionId,
+            label: 'Year',
+            dataType: 'number',
+            position: 2,
+            enumValues: null,
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+        const second = await library.createColumn(collectionId, {
+            label: 'Price',
+            dataType: 'decimal',
+        });
+        expect(second.status).toBe('created');
+        if (second.status !== 'created') return;
+        expect(second.column.position).toBe(3);
+
+        const details = await library.getCollection(collectionId);
+        expect(details?.columns.map((column) => column.label)).toEqual(['Name', 'Year', 'Price']);
+
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        const newOperations = outbox.filter((operation) =>
+            !outboxBefore.some((before) => before.key === operation.key),
+        );
+        expect(newOperations).toHaveLength(2);
+        expect(newOperations.every((operation) =>
+            operation.entityType === 'column'
+            && operation.kind === 'create'
+            && operation.submitted === false,
+        )).toBe(true);
+        const yearOperation = newOperations.find((operation) =>
+            operation.entityId === first.column.id,
+        )!;
+        expect(yearOperation.createFields).toEqual({
+            collectionId,
+            label: 'Year',
+            dataType: 'number',
+            position: 2,
+            enumValues: null,
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+    });
+
+    it('createColumn rejects blank labels, unsupported types, and missing collections', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.createColumn(collectionId, { label: '   ', dataType: 'text' }))
+            .toEqual({ status: 'invalid-label' });
+        expect(await library.createColumn(collectionId, {
+            label: 'Condition',
+            dataType: 'enum' as unknown as ColumnCreateDataType,
+        })).toEqual({ status: 'invalid-type' });
+        expect(await library.createColumn(collectionId, {
+            label: 'Bad',
+            dataType: 'unknown' as unknown as ColumnCreateDataType,
+        })).toEqual({ status: 'invalid-type' });
+        expect(await library.createColumn('missing', { label: 'Year', dataType: 'number' }))
+            .toEqual({ status: 'collection-not-found' });
+        expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toHaveLength(1);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('updateColumn patches only the label and skips no-ops', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const columnResult = await library.createColumn(collectionId, {
+            label: 'Year',
+            dataType: 'number',
+        });
+        if (columnResult.status !== 'created') throw new Error('expected created column');
+        const columnId = columnResult.column.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const saved = await library.updateColumn(columnId, { label: '  Released  ' });
+        expect(saved.status).toBe('saved');
+        if (saved.status !== 'saved') return;
+        expect(saved.column).toMatchObject({
+            id: columnId,
+            label: 'Released',
+            dataType: 'number',
+            position: 2,
+            enumValues: null,
+        });
+        const record = await repository.getLive(GUEST_OWNER_ID, 'column', columnId);
+        expect(record?.fields['label']).toBe('Released');
+        expect(record?.fields['dataType']).toBe('number');
+        expect(record?.fields['position']).toBe(2);
+
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        const newOperations = outbox.filter((operation) =>
+            !outboxBefore.some((before) => before.key === operation.key),
+        );
+        expect(newOperations).toHaveLength(1);
+        expect(newOperations[0]).toMatchObject({
+            entityType: 'column',
+            entityId: columnId,
+            kind: 'patch',
+            field: 'label',
+            value: 'Released',
+        });
+
+        const outboxAfterPatch = await repository.listOutbox(GUEST_OWNER_ID);
+        const noop = await library.updateColumn(columnId, { label: 'Released' });
+        expect(noop.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterPatch);
+    });
+
+    it('updateColumn rejects blank labels and returns not-found for missing or deleted columns', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const details = await library.getCollection(created.collection.id);
+        const nameColumn = details!.columns[0];
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.updateColumn(nameColumn.id, { label: '   ' }))
+            .toEqual({ status: 'invalid-label' });
+        expect(await library.updateColumn('missing', { label: 'Label' }))
+            .toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(
+            databaseName,
+            'entities',
+            deletedColumnRecord('deleted-column', created.collection.id),
+        );
+        expect(await library.updateColumn('deleted-column', { label: 'Label' }))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('deleteColumn removes the column together with its cell values', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const year = await library.createColumn(collectionId, { label: 'Year', dataType: 'number' });
+        if (year.status !== 'created') throw new Error('expected created column');
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        const entry = await library.createEntry(collectionId, {
+            [nameColumn.id]: 'Dark Side',
+            [year.column.id]: 1973,
+        });
+        if (entry.status !== 'created') throw new Error('expected created entry');
+        const entryId = entry.row.entry.id;
+
+        expect(await library.deleteColumn(year.column.id)).toEqual({ status: 'deleted' });
+        expect(await repository.getLive(GUEST_OWNER_ID, 'column', year.column.id)).toBeNull();
+        expect(await repository.getLive(
+            GUEST_OWNER_ID, 'entry_value', cellValueId(entryId, year.column.id),
+        )).toBeNull();
+        expect((await repository.getLive(
+            GUEST_OWNER_ID, 'entry_value', cellValueId(entryId, nameColumn.id),
+        ))?.fields['value']).toBe('Dark Side');
+        expect(await repository.getLive(GUEST_OWNER_ID, 'entry', entryId)).not.toBeNull();
+        expect((await library.listEntries(collectionId))[0].values)
+            .toEqual({ [nameColumn.id]: 'Dark Side' });
+    });
+
+    it('deleteColumn refuses the last remaining column and returns not-found for missing columns', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const details = await library.getCollection(created.collection.id);
+        const nameColumn = details!.columns[0];
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.deleteColumn(nameColumn.id)).toEqual({ status: 'last-column' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+        expect(await repository.getLive(GUEST_OWNER_ID, 'column', nameColumn.id)).not.toBeNull();
+
+        expect(await library.deleteColumn('missing')).toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(
+            databaseName,
+            'entities',
+            deletedColumnRecord('deleted-column', created.collection.id),
+        );
+        expect(await library.deleteColumn('deleted-column')).toEqual({ status: 'not-found' });
+    });
+
+    it('reorderColumn swaps neighbours and patches only changed positions', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        const year = await library.createColumn(collectionId, { label: 'Year', dataType: 'number' });
+        const price = await library.createColumn(collectionId, { label: 'Price', dataType: 'decimal' });
+        if (year.status !== 'created' || price.status !== 'created') {
+            throw new Error('expected created columns');
+        }
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.reorderColumn(price.column.id, 'up');
+        expect(result.status).toBe('reordered');
+        if (result.status !== 'reordered') return;
+        expect(result.columns.map((column) => [column.label, column.position])).toEqual([
+            ['Name', 1],
+            ['Price', 2],
+            ['Year', 3],
+        ]);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', nameColumn.id))?.fields['position'])
+            .toBe(1);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', price.column.id))?.fields['position'])
+            .toBe(2);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', year.column.id))?.fields['position'])
+            .toBe(3);
+
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        const newOperations = outbox.filter((operation) =>
+            !outboxBefore.some((before) => before.key === operation.key),
+        );
+        expect(newOperations
+            .map((operation) => `${operation.entityId}:${operation.field}:${String(operation.value)}`)
+            .sort()).toEqual([
+            `${price.column.id}:position:2`,
+            `${year.column.id}:position:3`,
+        ].sort());
+    });
+
+    it('reorderColumn at a normalized boundary is unchanged and writes nothing', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        await library.createColumn(collectionId, { label: 'Year', dataType: 'number' });
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const result = await library.reorderColumn(nameColumn.id, 'up');
+        expect(result.status).toBe('unchanged');
+        if (result.status !== 'unchanged') return;
+        expect(result.columns.map((column) => column.label)).toEqual(['Name', 'Year']);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('reorderColumn normalizes duplicate positions on the next reorder', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const nameColumn = details!.columns[0];
+        await repository.create(GUEST_OWNER_ID, [
+            {
+                entityType: 'column',
+                id: 'column-a',
+                fields: {
+                    collectionId,
+                    label: 'A',
+                    dataType: 'text',
+                    position: 2,
+                    enumValues: null,
+                    createdAt: '2026-12-27T09:00:00.000Z',
+                },
+            },
+            {
+                entityType: 'column',
+                id: 'column-b',
+                fields: {
+                    collectionId,
+                    label: 'B',
+                    dataType: 'text',
+                    position: 2,
+                    enumValues: null,
+                    createdAt: '2026-12-27T10:00:00.000Z',
+                },
+            },
+        ]);
+
+        const result = await library.reorderColumn(nameColumn.id, 'up');
+        expect(result.status).toBe('reordered');
+        if (result.status !== 'reordered') return;
+        expect(result.columns.map((column) => [column.id, column.position])).toEqual([
+            [nameColumn.id, 1],
+            ['column-a', 2],
+            ['column-b', 3],
+        ]);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', 'column-a'))?.fields['position'])
+            .toBe(2);
+        expect((await repository.getLive(GUEST_OWNER_ID, 'column', 'column-b'))?.fields['position'])
+            .toBe(3);
+    });
+
+    it('reorderColumn returns not-found for missing or deleted columns', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.reorderColumn('missing', 'up')).toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(
+            databaseName,
+            'entities',
+            deletedColumnRecord('deleted-column', created.collection.id),
+        );
+        expect(await library.reorderColumn('deleted-column', 'down'))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
     });
 });

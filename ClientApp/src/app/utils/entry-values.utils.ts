@@ -1,5 +1,36 @@
 import { CellValue, CellValues, Column } from '../models/library.model';
 
+const wholeNumberPattern = /^-?\d+$/;
+const decimalPattern = /^-?\d+(\.\d{1,6})?$/;
+const calendarDatePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isLeapYear(year: number): boolean {
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+/** True for a strict `YYYY-MM-DD` string naming a real calendar date, using pure arithmetic. */
+export function isValidCalendarDate(text: string): boolean {
+    const match = calendarDatePattern.exec(text);
+    if (!match) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12) return false;
+    const daysInMonth = [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return day >= 1 && day <= daysInMonth[month - 1];
+}
+
+/** Counts the decimal places of a finite number, including exponent notation. */
+export function decimalPlaces(value: number): number {
+    if (!Number.isFinite(value)) return Number.POSITIVE_INFINITY;
+    const text = Math.abs(value).toString();
+    const [mantissa, exponentPart] = text.split('e');
+    const exponent = exponentPart ? Number(exponentPart) : 0;
+    const dotIndex = mantissa.indexOf('.');
+    const fractionLength = dotIndex === -1 ? 0 : mantissa.length - dotIndex - 1;
+    return Math.max(0, fractionLength - exponent);
+}
+
 /**
  * Normalizes a value into a typed, non-empty domain cell value, or `undefined` for
  * empty/invalid input. Used for both stored-record reads and write normalization.
@@ -11,15 +42,18 @@ export function normalizeCellValue(column: Column, value: unknown): CellValue | 
             const trimmed = value.trim();
             return trimmed === '' ? undefined : trimmed;
         }
-        case 'number':
+        case 'number': {
+            if (typeof value !== 'number' || !Number.isSafeInteger(value)) return undefined;
+            return value;
+        }
         case 'decimal': {
             if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-            return value;
+            return decimalPlaces(value) <= 6 ? value : undefined;
         }
         case 'date': {
             if (typeof value !== 'string') return undefined;
             const trimmed = value.trim();
-            return trimmed === '' ? undefined : trimmed;
+            return isValidCalendarDate(trimmed) ? trimmed : undefined;
         }
         case 'enum': {
             if (typeof value !== 'string') return undefined;
@@ -68,19 +102,31 @@ export function buildEntryValues(
             case 'text':
                 values[column.id] = raw;
                 break;
-            case 'number':
+            case 'number': {
+                if (!wholeNumberPattern.test(raw) || !Number.isSafeInteger(Number(raw))) {
+                    errors[column.id] = 'Enter a whole number.';
+                    break;
+                }
+                values[column.id] = Number(raw);
+                break;
+            }
             case 'decimal': {
                 const parsed = Number(raw);
-                if (!Number.isFinite(parsed)) {
-                    errors[column.id] = 'Enter a valid number.';
+                if (!decimalPattern.test(raw) || !Number.isFinite(parsed)) {
+                    errors[column.id] = 'Enter a number with up to 6 decimal places.';
                     break;
                 }
                 values[column.id] = parsed;
                 break;
             }
-            case 'date':
+            case 'date': {
+                if (!isValidCalendarDate(raw)) {
+                    errors[column.id] = 'Enter a valid date (YYYY-MM-DD).';
+                    break;
+                }
                 values[column.id] = raw;
                 break;
+            }
             case 'enum': {
                 const allowed = column.enumValues ?? [];
                 if (allowed.some((entry) => entry.id === raw)) values[column.id] = raw;

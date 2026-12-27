@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { Column, ColumnDataType } from '../models/library.model';
 import {
     buildEntryValues,
+    decimalPlaces,
     formatCellValue,
+    isValidCalendarDate,
     normalizeCellValue,
     toDraftValue,
 } from './entry-values.utils';
@@ -33,22 +35,40 @@ describe('normalizeCellValue', () => {
         expect(normalizeCellValue(text, 42)).toBeUndefined();
     });
 
-    it('accepts only finite numbers for number and decimal columns', () => {
-        for (const dataType of ['number', 'decimal'] as const) {
-            const numeric = column(dataType);
-            expect(normalizeCellValue(numeric, 0)).toBe(0);
-            expect(normalizeCellValue(numeric, 12.5)).toBe(12.5);
-            expect(normalizeCellValue(numeric, Number.NaN)).toBeUndefined();
-            expect(normalizeCellValue(numeric, Number.POSITIVE_INFINITY)).toBeUndefined();
-            expect(normalizeCellValue(numeric, '12')).toBeUndefined();
-            expect(normalizeCellValue(numeric, null)).toBeUndefined();
-        }
+    it('accepts only whole safe integers for number columns', () => {
+        const number = column('number');
+        expect(normalizeCellValue(number, 0)).toBe(0);
+        expect(normalizeCellValue(number, 1973)).toBe(1973);
+        expect(normalizeCellValue(number, -7)).toBe(-7);
+        expect(normalizeCellValue(number, 12.5)).toBeUndefined();
+        expect(normalizeCellValue(number, Number.MAX_SAFE_INTEGER + 1)).toBeUndefined();
+        expect(normalizeCellValue(number, Number.NaN)).toBeUndefined();
+        expect(normalizeCellValue(number, Number.POSITIVE_INFINITY)).toBeUndefined();
+        expect(normalizeCellValue(number, '12')).toBeUndefined();
+        expect(normalizeCellValue(number, null)).toBeUndefined();
     });
 
-    it('keeps a non-empty date string', () => {
+    it('accepts finite decimals with at most six decimal places', () => {
+        const decimal = column('decimal');
+        expect(normalizeCellValue(decimal, 0)).toBe(0);
+        expect(normalizeCellValue(decimal, 9.99)).toBe(9.99);
+        expect(normalizeCellValue(decimal, 0.000001)).toBe(0.000001);
+        expect(normalizeCellValue(decimal, 1.2345678)).toBeUndefined();
+        expect(normalizeCellValue(decimal, Number.NaN)).toBeUndefined();
+        expect(normalizeCellValue(decimal, Number.POSITIVE_INFINITY)).toBeUndefined();
+        expect(normalizeCellValue(decimal, '12')).toBeUndefined();
+        expect(normalizeCellValue(decimal, null)).toBeUndefined();
+    });
+
+    it('keeps only real calendar dates without timezone conversion', () => {
         const date = column('date');
         expect(normalizeCellValue(date, '2026-12-27')).toBe('2026-12-27');
+        expect(normalizeCellValue(date, '2028-02-29')).toBe('2028-02-29');
+        expect(normalizeCellValue(date, '2026-02-30')).toBeUndefined();
+        expect(normalizeCellValue(date, '2026-13-01')).toBeUndefined();
+        expect(normalizeCellValue(date, '2026-2-3')).toBeUndefined();
         expect(normalizeCellValue(date, '  ')).toBeUndefined();
+        expect(normalizeCellValue(date, ' 2026-12-27 ')).toBe('2026-12-27');
         expect(normalizeCellValue(date, 20261227)).toBeUndefined();
     });
 
@@ -66,6 +86,39 @@ describe('normalizeCellValue', () => {
         expect(normalizeCellValue(bool, false)).toBeUndefined();
         expect(normalizeCellValue(bool, null)).toBeUndefined();
         expect(normalizeCellValue(bool, 'true')).toBeUndefined();
+    });
+});
+
+describe('isValidCalendarDate', () => {
+    it('accepts real calendar dates including leap days', () => {
+        expect(isValidCalendarDate('2026-12-27')).toBe(true);
+        expect(isValidCalendarDate('2028-02-29')).toBe(true);
+        expect(isValidCalendarDate('2000-02-29')).toBe(true);
+        expect(isValidCalendarDate('2026-01-31')).toBe(true);
+    });
+
+    it('rejects impossible dates and malformed shapes', () => {
+        expect(isValidCalendarDate('2026-02-30')).toBe(false);
+        expect(isValidCalendarDate('2026-02-29')).toBe(false);
+        expect(isValidCalendarDate('1900-02-29')).toBe(false);
+        expect(isValidCalendarDate('2026-13-01')).toBe(false);
+        expect(isValidCalendarDate('2026-00-10')).toBe(false);
+        expect(isValidCalendarDate('2026-04-31')).toBe(false);
+        expect(isValidCalendarDate('2026-2-3')).toBe(false);
+        expect(isValidCalendarDate('27-12-2026')).toBe(false);
+        expect(isValidCalendarDate('')).toBe(false);
+    });
+});
+
+describe('decimalPlaces', () => {
+    it('counts finite decimal places including exponent notation', () => {
+        expect(decimalPlaces(0)).toBe(0);
+        expect(decimalPlaces(9.99)).toBe(2);
+        expect(decimalPlaces(0.000001)).toBe(6);
+        expect(decimalPlaces(1.2345678)).toBe(7);
+        expect(decimalPlaces(1e-7)).toBe(7);
+        expect(decimalPlaces(1e3)).toBe(0);
+        expect(decimalPlaces(-2.5)).toBe(1);
     });
 });
 
@@ -135,17 +188,54 @@ describe('buildEntryValues', () => {
         expect(result.isEmpty).toBe(true);
     });
 
-    it('reports an inline error for a non-finite number or decimal', () => {
-        const columns = [column('number', { id: 'number' }), column('text', { id: 'text' })];
+    it('accepts whole numbers and rejects non-integers, non-numeric input, and unsafe integers', () => {
+        const number = column('number', { id: 'number' });
+        expect(buildEntryValues([number], { number: ' 2026 ' }).values).toEqual({ number: 2026 });
+        expect(buildEntryValues([number], { number: '-7' }).values).toEqual({ number: -7 });
+
+        for (const draft of ['2.5', 'abc', '1e3', '9007199254740992']) {
+            const result = buildEntryValues([number], { number: draft });
+            expect(result.errors['number']).toBe('Enter a whole number.');
+            expect(result.values).toEqual({});
+        }
+    });
+
+    it('accepts decimals up to six places and rejects more, non-numeric, or exponent input', () => {
+        const decimal = column('decimal', { id: 'decimal' });
+        expect(buildEntryValues([decimal], { decimal: ' 9.99 ' }).values).toEqual({ decimal: 9.99 });
+        expect(buildEntryValues([decimal], { decimal: '0.000001' }).values)
+            .toEqual({ decimal: 0.000001 });
+
+        for (const draft of ['1.2345678', 'abc', '1e3']) {
+            const result = buildEntryValues([decimal], { decimal: draft });
+            expect(result.errors['decimal']).toBe('Enter a number with up to 6 decimal places.');
+            expect(result.values).toEqual({});
+        }
+    });
+
+    it('keeps valid dates as YYYY-MM-DD strings and rejects invalid calendar dates', () => {
+        const date = column('date', { id: 'date' });
+        expect(buildEntryValues([date], { date: '2026-12-27' }).values)
+            .toEqual({ date: '2026-12-27' });
+        expect(buildEntryValues([date], { date: '2028-02-29' }).values)
+            .toEqual({ date: '2028-02-29' });
+
+        for (const draft of ['2026-02-30', '2026-13-01', '2026-2-3', '27-12-2026']) {
+            const result = buildEntryValues([date], { date: draft });
+            expect(result.errors['date']).toBe('Enter a valid date (YYYY-MM-DD).');
+            expect(result.values).toEqual({});
+        }
+    });
+
+    it('keeps valid fields and reports errors per field without writing invalid ones', () => {
+        const columns = [
+            column('number', { id: 'number' }),
+            column('text', { id: 'text' }),
+        ];
         const result = buildEntryValues(columns, { number: 'not-a-number', text: 'ok' });
         expect(result.errors['number']).toBeTruthy();
         expect(result.values).toEqual({ text: 'ok' });
         expect(result.isEmpty).toBe(false);
-
-        const decimal = buildEntryValues([column('decimal', { id: 'decimal' })], { decimal: '1e999' });
-        expect(decimal.errors['decimal']).toBeTruthy();
-        expect(decimal.values).toEqual({});
-        expect(decimal.isEmpty).toBe(true);
     });
 });
 

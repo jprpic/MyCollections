@@ -5,22 +5,40 @@ import {
     Collection,
     CollectionDetails,
     Column,
+    ColumnCreateDataType,
     ColumnDataType,
     ColumnEnumValue,
     CreateCollectionInput,
     CreateCollectionResult,
+    CreateColumnInput,
+    CreateColumnResult,
     CreateEntryResult,
+    DeleteCollectionResult,
+    DeleteColumnResult,
     DeleteEntryResult,
     Entry,
     EntryRow,
+    ReorderColumnResult,
+    UpdateCollectionInput,
+    UpdateCollectionResult,
+    UpdateColumnInput,
+    UpdateColumnResult,
     UpdateEntryResult,
 } from '../models/library.model';
 import { cellValueId } from '../utils/cell-id.utils';
+import {
+    COLUMN_CREATE_TYPES,
+    canDeleteColumn,
+    compareColumnOrder,
+    nextColumnPosition,
+    reorderColumns,
+} from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
-import { EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
+import { EntityChild, EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
 import { OwnerScopeService } from './owner-scope.service';
 
 const columnDataTypes: ColumnDataType[] = ['text', 'number', 'decimal', 'enum', 'date', 'bool'];
+const columnCreateTypes: ColumnCreateDataType[] = COLUMN_CREATE_TYPES.map((type) => type.dataType);
 
 function compareStrings(left: string, right: string): number {
     return left < right ? -1 : left > right ? 1 : 0;
@@ -82,11 +100,7 @@ function mapColumns(records: EntityRecord[], collectionId: string): Column[] {
     return records
         .filter((record) => record.fields['collectionId'] === collectionId)
         .map(mapColumn)
-        .sort((left, right) =>
-            left.position - right.position
-            || compareStrings(left.createdAt, right.createdAt)
-            || compareStrings(left.id, right.id),
-        );
+        .sort(compareColumnOrder);
 }
 
 function mapEntry(record: EntityRecord): Entry {
@@ -326,6 +340,191 @@ export class LibraryService {
             deletes: [{ entityType: 'entry', id: entryId, children }],
         });
         return { status: 'deleted' };
+    }
+
+    async updateCollection(
+        collectionId: string,
+        input: UpdateCollectionInput,
+    ): Promise<UpdateCollectionResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const name = input.name.trim();
+        if (!name) return { status: 'invalid-name' };
+
+        const record = await this.repository.getLive(ownerId, 'collection', collectionId);
+        if (!record) return { status: 'not-found' };
+
+        const description = (input.description ?? '').trim() || null;
+        const currentName = asString(record.fields['name']);
+        const currentDescription = asNullableString(record.fields['description']);
+        const updatedFields = { ...record.fields };
+        const patches: EntityPatch[] = [];
+
+        if (name !== currentName) {
+            updatedFields['name'] = name;
+            patches.push({ entityType: 'collection', id: collectionId, field: 'name', value: name });
+        }
+        if (description !== currentDescription) {
+            updatedFields['description'] = description;
+            patches.push({
+                entityType: 'collection',
+                id: collectionId,
+                field: 'description',
+                value: description,
+            });
+        }
+
+        if (patches.length > 0) {
+            await this.repository.apply(ownerId, { patches });
+        }
+        return {
+            status: 'saved',
+            collection: mapCollection({ ...record, fields: updatedFields }),
+        };
+    }
+
+    async deleteCollection(collectionId: string): Promise<DeleteCollectionResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const record = await this.repository.getLive(ownerId, 'collection', collectionId);
+        if (!record) return { status: 'not-found' };
+
+        const [columnRecords, entryRecords, cellRecords] = await Promise.all([
+            this.repository.readLive(ownerId, 'column'),
+            this.repository.readLive(ownerId, 'entry'),
+            this.repository.readLive(ownerId, 'entry_value'),
+        ]);
+        const columns = columnRecords.filter((column) =>
+            asString(column.fields['collectionId']) === collectionId,
+        );
+        const entries = entryRecords.filter((entry) =>
+            asString(entry.fields['collectionId']) === collectionId,
+        );
+        const entryIds = new Set(entries.map((entry) => entry.id));
+        const cells = cellRecords.filter((cell) =>
+            asString(cell.fields['collectionId']) === collectionId
+            || entryIds.has(asString(cell.fields['entryId'])),
+        );
+
+        const children: EntityChild[] = [
+            ...columns.map((column) => ({ entityType: 'column' as const, id: column.id })),
+            ...entries.map((entry) => ({ entityType: 'entry' as const, id: entry.id })),
+            ...cells.map((cell) => ({ entityType: 'entry_value' as const, id: cell.id })),
+        ];
+
+        await this.repository.apply(ownerId, {
+            deletes: [{ entityType: 'collection', id: collectionId, children }],
+        });
+        return { status: 'deleted' };
+    }
+
+    async createColumn(
+        collectionId: string,
+        input: CreateColumnInput,
+    ): Promise<CreateColumnResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const collectionRecord = await this.repository.getLive(ownerId, 'collection', collectionId);
+        if (!collectionRecord) return { status: 'collection-not-found' };
+
+        const label = input.label.trim();
+        if (!label) return { status: 'invalid-label' };
+        if (!columnCreateTypes.includes(input.dataType)) return { status: 'invalid-type' };
+
+        const columnRecords = await this.repository.readLive(ownerId, 'column');
+        const siblings = mapColumns(columnRecords, collectionId);
+        const position = nextColumnPosition(siblings);
+        const createdAt = new Date().toISOString();
+        const columnId = crypto.randomUUID();
+        const column: Column = {
+            id: columnId,
+            collectionId,
+            label,
+            dataType: input.dataType,
+            position,
+            enumValues: null,
+            createdAt,
+        };
+
+        await this.repository.create(ownerId, [
+            {
+                entityType: 'column',
+                id: columnId,
+                fields: {
+                    collectionId,
+                    label,
+                    dataType: input.dataType,
+                    position,
+                    enumValues: null,
+                    createdAt,
+                },
+            },
+        ]);
+        return { status: 'created', column };
+    }
+
+    async updateColumn(columnId: string, input: UpdateColumnInput): Promise<UpdateColumnResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const record = await this.repository.getLive(ownerId, 'column', columnId);
+        if (!record) return { status: 'not-found' };
+
+        const label = input.label.trim();
+        if (!label) return { status: 'invalid-label' };
+
+        const current = mapColumn(record);
+        if (label === current.label) {
+            return { status: 'saved', column: current };
+        }
+
+        await this.repository.apply(ownerId, {
+            patches: [{ entityType: 'column', id: columnId, field: 'label', value: label }],
+        });
+        return { status: 'saved', column: { ...current, label } };
+    }
+
+    async deleteColumn(columnId: string): Promise<DeleteColumnResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const record = await this.repository.getLive(ownerId, 'column', columnId);
+        if (!record) return { status: 'not-found' };
+
+        const collectionId = asString(record.fields['collectionId']);
+        const columnRecords = await this.repository.readLive(ownerId, 'column');
+        const siblings = mapColumns(columnRecords, collectionId);
+        if (!canDeleteColumn(siblings)) return { status: 'last-column' };
+
+        const cellRecords = await this.repository.readLive(ownerId, 'entry_value');
+        const children: EntityChild[] = cellRecords
+            .filter((cell) => asString(cell.fields['columnId']) === columnId)
+            .map((cell) => ({ entityType: 'entry_value' as const, id: cell.id }));
+
+        await this.repository.apply(ownerId, {
+            deletes: [{ entityType: 'column', id: columnId, children }],
+        });
+        return { status: 'deleted' };
+    }
+
+    async reorderColumn(
+        columnId: string,
+        direction: 'up' | 'down',
+    ): Promise<ReorderColumnResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const record = await this.repository.getLive(ownerId, 'column', columnId);
+        if (!record) return { status: 'not-found' };
+
+        const collectionId = asString(record.fields['collectionId']);
+        const columnRecords = await this.repository.readLive(ownerId, 'column');
+        const siblings = mapColumns(columnRecords, collectionId);
+        const outcome = reorderColumns(siblings, columnId, direction);
+        if (!outcome) return { status: 'not-found' };
+        if (outcome.changes.length === 0) {
+            return { status: 'unchanged', columns: outcome.columns };
+        }
+
+        const patches: EntityPatch[] = outcome.changes.map((change) => ({
+            entityType: 'column',
+            id: change.columnId,
+            field: 'position',
+            value: change.position,
+        }));
+        await this.repository.apply(ownerId, { patches });
+        return { status: 'reordered', columns: outcome.columns };
     }
 
     private normalizeValues(columns: Column[], values: CellValues): CellValues {

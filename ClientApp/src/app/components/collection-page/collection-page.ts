@@ -1,11 +1,12 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { CellValues, CollectionDetails, Column, EntryRow } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { formatCellValue } from '../../utils/entry-values.utils';
+import { CollectionDefinitionModalComponent } from '../collection-definition-modal/collection-definition-modal';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 import { RowFormComponent } from '../row-form/row-form';
 
@@ -23,7 +24,7 @@ interface CardLine {
 @Component({
     selector: 'app-collection-page',
     standalone: true,
-    imports: [RouterLink, NotFoundPageComponent, RowFormComponent],
+    imports: [RouterLink, NotFoundPageComponent, RowFormComponent, CollectionDefinitionModalComponent],
     templateUrl: './collection-page.html',
     styleUrl: './collection-page.css',
 })
@@ -31,12 +32,14 @@ export class CollectionPageComponent {
     protected readonly layout = inject(LayoutService);
     private readonly library = inject(LibraryService);
     private readonly route = inject(ActivatedRoute);
+    private readonly router = inject(Router);
     private readonly destroyRef = inject(DestroyRef);
     protected readonly details = signal<CollectionDetails | null>(null);
     protected readonly entries = signal<EntryRow[]>([]);
     protected readonly notFound = signal(false);
     protected readonly loadError = signal('');
     protected readonly rowForm = signal<RowFormState | null>(null);
+    protected readonly definitionOpen = signal(false);
     protected readonly formBusy = signal(false);
     protected readonly formError = signal('');
     private loadGeneration = 0;
@@ -48,6 +51,7 @@ export class CollectionPageComponent {
             .subscribe((params) => {
                 const collectionId = params.get('collectionId');
                 this.closeRowFormImmediately();
+                this.definitionOpen.set(false);
                 if (!collectionId) {
                     this.loadGeneration++;
                     this.currentCollectionId = '';
@@ -76,6 +80,43 @@ export class CollectionPageComponent {
     protected openFromButton(event: Event, row: EntryRow): void {
         event.stopPropagation();
         this.openEditEntry(row);
+    }
+
+    protected openDefinition(): void {
+        this.closeRowFormImmediately();
+        this.definitionOpen.set(true);
+    }
+
+    protected closeDefinition(): void {
+        this.definitionOpen.set(false);
+    }
+
+    protected onDefinitionDeleted(): void {
+        this.definitionOpen.set(false);
+        void this.router.navigate(['/']);
+    }
+
+    protected async onDefinitionChanged(): Promise<void> {
+        const collectionId = this.currentCollectionId;
+        if (!collectionId) return;
+        try {
+            const [details, entries] = await Promise.all([
+                this.library.getCollection(collectionId),
+                this.library.listEntries(collectionId),
+            ]);
+            if (collectionId !== this.currentCollectionId) return;
+            if (!details) {
+                this.definitionOpen.set(false);
+                this.details.set(null);
+                this.entries.set([]);
+                this.notFound.set(true);
+                return;
+            }
+            this.details.set(details);
+            this.entries.set(entries);
+        } catch {
+            // Keep the details and entries already visible when a reload fails.
+        }
     }
 
     protected cancelRowForm(): void {
