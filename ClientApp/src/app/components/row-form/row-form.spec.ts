@@ -1,0 +1,319 @@
+import '@angular/compiler';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { WritableSignal, signal } from '@angular/core';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { CellValues, Column, ColumnDataType } from '../../models/library.model';
+import { LayoutService } from '../../services/layout.service';
+import { RowFormComponent } from './row-form';
+
+function column(
+    id: string,
+    label: string,
+    dataType: ColumnDataType,
+    position: number,
+    enumValues: Column['enumValues'] = null,
+): Column {
+    return {
+        id,
+        collectionId: 'collection-1',
+        label,
+        dataType,
+        position,
+        enumValues,
+        createdAt: '2026-12-27T10:00:00.000Z',
+    };
+}
+
+const allColumns: Column[] = [
+    column('text', 'Name', 'text', 1),
+    column('number', 'Year', 'number', 2),
+    column('decimal', 'Price', 'decimal', 3),
+    column('date', 'Bought', 'date', 4),
+    column('bool', 'Favourite', 'bool', 5),
+    column('enum', 'Condition', 'enum', 6, [{ id: 'm', label: 'M' }, { id: 'vg', label: 'VG' }]),
+];
+
+describe('RowFormComponent', () => {
+    let isWide: WritableSignal<boolean>;
+
+    beforeEach(async () => {
+        TestBed.resetTestingModule();
+        isWide = signal(false);
+        await TestBed.configureTestingModule({
+            imports: [RowFormComponent],
+            providers: [{ provide: LayoutService, useValue: { isWide } }],
+        }).compileComponents();
+    });
+
+    async function renderForm(options: {
+        columns?: Column[];
+        mode?: 'create' | 'edit';
+        initialValues?: CellValues;
+        busy?: boolean;
+        errorMessage?: string;
+    } = {}): Promise<{
+        fixture: ComponentFixture<RowFormComponent>;
+        host: HTMLElement;
+        saved: ReturnType<typeof vi.fn>;
+        deleted: ReturnType<typeof vi.fn>;
+        cancelled: ReturnType<typeof vi.fn>;
+    }> {
+        const fixture = TestBed.createComponent(RowFormComponent);
+        fixture.componentRef.setInput('columns', options.columns ?? allColumns);
+        fixture.componentRef.setInput('mode', options.mode ?? 'create');
+        fixture.componentRef.setInput('initialValues', options.initialValues ?? {});
+        fixture.componentRef.setInput('busy', options.busy ?? false);
+        fixture.componentRef.setInput('errorMessage', options.errorMessage ?? '');
+        const saved = vi.fn();
+        const deleted = vi.fn();
+        const cancelled = vi.fn();
+        fixture.componentInstance.saved.subscribe(saved);
+        fixture.componentInstance.deleted.subscribe(deleted);
+        fixture.componentInstance.cancelled.subscribe(cancelled);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return { fixture, host: fixture.nativeElement as HTMLElement, saved, deleted, cancelled };
+    }
+
+    function typeInto(
+        fixture: ComponentFixture<RowFormComponent>,
+        element: HTMLInputElement | HTMLSelectElement,
+        value: string,
+    ): void {
+        element.value = value;
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input'));
+        fixture.detectChanges();
+    }
+
+    function submit(fixture: ComponentFixture<RowFormComponent>, host: HTMLElement): void {
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+    }
+
+    it('renders one labelled field per column in order with the right input per data type', async () => {
+        const { host } = await renderForm();
+
+        const dialog = host.querySelector('[role="dialog"]')!;
+        expect(dialog.getAttribute('aria-modal')).toBe('true');
+        expect(dialog.getAttribute('aria-labelledby')).toBe('row-form-title');
+
+        const labels = Array.from(host.querySelectorAll<HTMLLabelElement>('.row-form-field label'));
+        expect(labels.map((label) => label.textContent?.trim()))
+            .toEqual(['Name', 'Year', 'Price', 'Bought', 'Favourite', 'Condition']);
+        expect(labels.map((label) => label.getAttribute('for'))).toEqual([
+            'row-form-field-text',
+            'row-form-field-number',
+            'row-form-field-decimal',
+            'row-form-field-date',
+            'row-form-field-bool',
+            'row-form-field-enum',
+        ]);
+
+        const textInput = host.querySelector<HTMLInputElement>('#row-form-field-text')!;
+        expect(textInput.type).toBe('text');
+        const numberInput = host.querySelector<HTMLInputElement>('#row-form-field-number')!;
+        expect(numberInput.type).toBe('number');
+        expect(numberInput.getAttribute('step')).toBe('1');
+        const decimalInput = host.querySelector<HTMLInputElement>('#row-form-field-decimal')!;
+        expect(decimalInput.type).toBe('number');
+        expect(decimalInput.getAttribute('step')).toBe('any');
+        const dateInput = host.querySelector<HTMLInputElement>('#row-form-field-date')!;
+        expect(dateInput.type).toBe('date');
+        const boolInput = host.querySelector<HTMLInputElement>('#row-form-field-bool')!;
+        expect(boolInput.type).toBe('checkbox');
+        const select = host.querySelector<HTMLSelectElement>('#row-form-field-enum')!;
+        expect(select.tagName).toBe('SELECT');
+        expect(Array.from(select.options).map((option) => option.value)).toEqual(['', 'm', 'vg']);
+        expect(Array.from(select.options).map((option) => option.textContent?.trim()))
+            .toEqual(['', 'M', 'VG']);
+    });
+
+    it('uses the sheet container on phones and the modal container on wide screens', async () => {
+        const { fixture, host } = await renderForm();
+        expect(host.querySelector('.row-form-backdrop')).not.toBeNull();
+        let dialog = host.querySelector('.row-form-dialog')!;
+        expect(dialog.classList.contains('row-form-sheet')).toBe(true);
+        expect(dialog.classList.contains('row-form-modal')).toBe(false);
+
+        isWide.set(true);
+        fixture.detectChanges();
+        dialog = host.querySelector('.row-form-dialog')!;
+        expect(dialog.classList.contains('row-form-modal')).toBe(true);
+        expect(dialog.classList.contains('row-form-sheet')).toBe(false);
+    });
+
+    it('renders a blank create form focused on the first field with Save and Cancel but no Delete', async () => {
+        const { host } = await renderForm();
+
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Add entry');
+        expect(host.querySelector('.delete-entry-button')).toBeNull();
+        expect(host.querySelector('.save-button')?.textContent).toContain('Save');
+        expect(host.querySelector('.cancel-button')?.textContent).toContain('Cancel');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-text')!.value).toBe('');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-bool')!.checked).toBe(false);
+        expect(host.querySelector<HTMLSelectElement>('#row-form-field-enum')!.value).toBe('');
+        expect(document.activeElement).toBe(host.querySelector('#row-form-field-text'));
+    });
+
+    it('prefills an edit form from the entry and offers Delete', async () => {
+        const { host } = await renderForm({
+            mode: 'edit',
+            initialValues: {
+                text: 'Dark Side',
+                number: 1973,
+                decimal: 9.5,
+                date: '1973-03-01',
+                bool: true,
+                enum: 'vg',
+            },
+        });
+
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Edit entry');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-text')!.value).toBe('Dark Side');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-number')!.value).toBe('1973');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-decimal')!.value).toBe('9.5');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-date')!.value).toBe('1973-03-01');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-bool')!.checked).toBe(true);
+        expect(host.querySelector<HTMLSelectElement>('#row-form-field-enum')!.value).toBe('vg');
+        expect(host.querySelector('.delete-entry-button')).not.toBeNull();
+    });
+
+    it('shows a quiet message and emits nothing when saving a completely empty entry', async () => {
+        const { fixture, host, saved } = await renderForm();
+
+        submit(fixture, host);
+
+        expect(saved).not.toHaveBeenCalled();
+        const message = host.querySelector('.empty-entry-message');
+        expect(message?.textContent).toContain('Add at least one value to save this entry.');
+        expect(message?.getAttribute('role')).toBe('status');
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('emits normalized values on a valid save', async () => {
+        const { fixture, host, saved } = await renderForm();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-text')!, '  Dark Side  ');
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-number')!, '1973');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#row-form-field-enum')!, 'vg');
+        const checkbox = host.querySelector<HTMLInputElement>('#row-form-field-bool')!;
+        checkbox.checked = true;
+        checkbox.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+
+        submit(fixture, host);
+
+        expect(saved).toHaveBeenCalledTimes(1);
+        expect(saved).toHaveBeenCalledWith({
+            text: 'Dark Side',
+            number: 1973,
+            enum: 'vg',
+            bool: true,
+        });
+    });
+
+    it('shows an inline message and emits nothing for an invalid number', async () => {
+        const { fixture, host, saved } = await renderForm();
+        const numberInput = host.querySelector<HTMLInputElement>('#row-form-field-number')!;
+        let raw = 'not-a-number';
+        Object.defineProperty(numberInput, 'value', {
+            configurable: true,
+            get: () => raw,
+            set: (value: string) => { raw = value; },
+        });
+        numberInput.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        submit(fixture, host);
+
+        expect(saved).not.toHaveBeenCalled();
+        const message = host.querySelector('#row-form-field-number-error');
+        expect(message?.textContent).toBeTruthy();
+        expect(numberInput.getAttribute('aria-invalid')).toBe('true');
+    });
+
+    it('confirms before deleting an entry and emits deleted only on confirmation', async () => {
+        const { fixture, host, deleted } = await renderForm({
+            mode: 'edit',
+            initialValues: { text: 'Dark Side' },
+        });
+
+        host.querySelector<HTMLButtonElement>('.delete-entry-button')!.click();
+        fixture.detectChanges();
+
+        expect(deleted).not.toHaveBeenCalled();
+        const confirmation = host.querySelector('.delete-confirm');
+        expect(confirmation?.textContent).toContain('Delete this entry? Its values will be removed.');
+        expect(host.querySelector('.confirm-delete-button')?.textContent).toContain('Delete entry');
+        expect(host.querySelector('.keep-entry-button')?.textContent).toContain('Keep entry');
+
+        host.querySelector<HTMLButtonElement>('.confirm-delete-button')!.click();
+        expect(deleted).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the form and dismisses the confirmation when Keep entry is chosen', async () => {
+        const { fixture, host, deleted } = await renderForm({
+            mode: 'edit',
+            initialValues: { text: 'Dark Side' },
+        });
+        host.querySelector<HTMLButtonElement>('.delete-entry-button')!.click();
+        fixture.detectChanges();
+
+        host.querySelector<HTMLButtonElement>('.keep-entry-button')!.click();
+        fixture.detectChanges();
+
+        expect(deleted).not.toHaveBeenCalled();
+        expect(host.querySelector('.delete-confirm')).toBeNull();
+        expect(host.querySelector('.delete-entry-button')).not.toBeNull();
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('emits cancelled on Cancel', async () => {
+        const { host, cancelled } = await renderForm();
+
+        host.querySelector<HTMLButtonElement>('.cancel-button')!.click();
+
+        expect(cancelled).toHaveBeenCalledTimes(1);
+    });
+
+    it('emits cancelled on Escape and dismisses a delete confirmation first', async () => {
+        const { fixture, host, cancelled, deleted } = await renderForm({
+            mode: 'edit',
+            initialValues: { text: 'Dark Side' },
+        });
+        host.querySelector<HTMLButtonElement>('.delete-entry-button')!.click();
+        fixture.detectChanges();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(cancelled).not.toHaveBeenCalled();
+        expect(deleted).not.toHaveBeenCalled();
+        expect(host.querySelector('.delete-confirm')).toBeNull();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(cancelled).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables actions while busy and shows the supplied error message', async () => {
+        const { fixture, host, saved, cancelled, deleted } = await renderForm({
+            mode: 'edit',
+            initialValues: { text: 'Dark Side' },
+            busy: true,
+            errorMessage: 'Could not save this entry.',
+        });
+
+        expect(host.querySelector<HTMLButtonElement>('.save-button')!.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('.cancel-button')!.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('.delete-entry-button')!.disabled).toBe(true);
+        expect(host.querySelector('.form-error')?.textContent).toContain('Could not save this entry.');
+
+        host.querySelector<HTMLButtonElement>('.cancel-button')!.click();
+        submit(fixture, host);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(saved).not.toHaveBeenCalled();
+        expect(cancelled).not.toHaveBeenCalled();
+        expect(deleted).not.toHaveBeenCalled();
+    });
+});

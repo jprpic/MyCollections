@@ -1,0 +1,222 @@
+:host {
+    display: block;
+}
+
+.row-form-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    justify-content: center;
+    background: rgba(34, 30, 23, .42);
+    backdrop-filter: blur(3px);
+}
+
+.backdrop-sheet {
+    align-items: flex-end;
+}
+
+.backdrop-modal {
+    align-items: center;
+    padding: 20px;
+}
+
+.row-form-dialog {
+    box-sizing: border-box;
+    width: min(520px, 100%);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--surface-shadow);
+}
+
+.row-form-modal {
+    border-radius: 24px;
+    padding: 26px;
+}
+
+.row-form-sheet {
+    width: 100%;
+    max-height: calc(100dvh - 24px);
+    border-radius: 24px 24px 0 0;
+    padding: 22px 20px 28px;
+    box-shadow: 0 -10px 40px rgba(50, 40, 18, .18);
+}
+
+h2 {
+    margin: 0 0 18px;
+    font-size: 1.35rem;
+    font-weight: 800;
+    letter-spacing: -.02em;
+}
+
+.row-form {
+    display: grid;
+    gap: 16px;
+}
+
+.row-form-field {
+    display: grid;
+    gap: 7px;
+}
+
+.row-form-field label {
+    color: var(--text-muted);
+    font-size: .78rem;
+    font-weight: 700;
+    letter-spacing: .02em;
+}
+
+.row-form-field input[type="text"],
+.row-form-field input[type="number"],
+.row-form-field input[type="date"],
+.row-form-field select {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 46px;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 11px 13px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: .95rem;
+    font-weight: 400;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.row-form-field input[type="text"]:focus,
+.row-form-field input[type="number"]:focus,
+.row-form-field input[type="date"]:focus,
+.row-form-field select:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: none;
+}
+
+.row-form-field input[aria-invalid="true"],
+.row-form-field select[aria-invalid="true"] {
+    border-color: var(--danger);
+    background: var(--danger-surface);
+}
+
+.checkbox-input {
+    justify-self: start;
+    width: 22px;
+    height: 22px;
+    accent-color: var(--accent);
+}
+
+.field-message,
+.form-error,
+.empty-entry-message {
+    margin: 0;
+    font-size: .84rem;
+    line-height: 1.4;
+}
+
+.field-message,
+.form-error {
+    color: var(--danger);
+}
+
+.empty-entry-message {
+    color: var(--text-muted);
+}
+
+.form-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.form-actions-spacer {
+    flex: 1;
+}
+
+.form-actions button,
+.delete-confirm-actions button {
+    min-height: 46px;
+    border-radius: 14px;
+    padding: 0 20px;
+    font-size: .9rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.cancel-button,
+.keep-entry-button {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.cancel-button:hover:not(:disabled),
+.keep-entry-button:hover:not(:disabled) {
+    background: var(--nav-hover);
+    color: var(--text);
+}
+
+.save-button {
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-contrast);
+}
+
+.save-button:hover:not(:disabled) {
+    background: var(--accent-strong);
+}
+
+.delete-entry-button {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--danger);
+}
+
+.delete-entry-button:hover:not(:disabled) {
+    background: var(--danger-surface);
+}
+
+.delete-confirm {
+    display: grid;
+    gap: 12px;
+    margin-top: 6px;
+    border: 1px solid var(--danger);
+    border-radius: 16px;
+    padding: 14px 16px;
+    background: var(--danger-surface);
+}
+
+.delete-confirm-text {
+    margin: 0;
+    color: var(--text);
+    font-size: .9rem;
+    line-height: 1.45;
+}
+
+.delete-confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.confirm-delete-button {
+    border: 0;
+    background: var(--danger);
+    color: #fff;
+}
+
+.form-actions button:disabled,
+.delete-confirm-actions button:disabled {
+    cursor: wait;
+    opacity: .6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .row-form-field input,
+    .row-form-field select {
+        transition: none;
+    }
+}

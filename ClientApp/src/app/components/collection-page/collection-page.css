@@ -31,6 +31,13 @@
 }
 
 .collection-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+.collection-heading {
     display: grid;
     gap: 8px;
 }
@@ -49,6 +56,27 @@
     color: var(--text-muted);
     font-size: .97rem;
     line-height: 1.55;
+}
+
+.add-entry-button {
+    flex: 0 0 auto;
+    min-height: 46px;
+    border: 0;
+    border-radius: 999px;
+    padding: 0 20px;
+    background: var(--ink);
+    color: var(--text-on-action);
+    font-size: .88rem;
+    font-weight: 700;
+    letter-spacing: .01em;
+    box-shadow: var(--active-shadow);
+    cursor: pointer;
+    transition: background .18s ease, transform .18s ease;
+}
+
+.add-entry-button:hover {
+    background: var(--ink-hover);
+    transform: translateY(-1px);
 }
 
 .collection-error {
@@ -92,9 +120,92 @@
     white-space: nowrap;
 }
 
+.collection-table td {
+    border-bottom: 1px solid var(--border-muted);
+    padding: 13px 16px;
+    vertical-align: middle;
+}
+
+.collection-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.entry-row {
+    cursor: pointer;
+    transition: background .16s ease;
+}
+
+.entry-row:hover {
+    background: var(--accent-soft);
+}
+
+.entry-open-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    border: 0;
+    border-radius: 8px;
+    padding: 0 6px;
+    margin: -4px -6px;
+    background: transparent;
+    color: var(--text);
+    font-weight: 650;
+    text-align: left;
+    cursor: pointer;
+}
+
+.entry-open-button:hover {
+    color: var(--accent-strong);
+    text-decoration: underline;
+}
+
 .collection-cards {
     display: grid;
     gap: 12px;
+}
+
+.entry-card {
+    display: grid;
+    gap: 8px;
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 16px 18px;
+    background: var(--surface);
+    box-shadow: var(--card-shadow);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .16s ease, box-shadow .16s ease;
+}
+
+.entry-card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 10px 26px rgba(13, 107, 99, 0.16);
+}
+
+.entry-card-headline {
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: -.015em;
+}
+
+.entry-card-line {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    color: var(--text-muted);
+    font-size: .88rem;
+    line-height: 1.45;
+}
+
+.entry-card-label {
+    font-weight: 700;
+}
+
+.entry-card-value {
+    color: var(--text);
+    text-align: right;
 }
 
 .collection-empty {
@@ -109,8 +220,26 @@
     text-align: center;
 }
 
+@media (max-width: 560px) {
+    .collection-header {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .add-entry-button {
+        justify-self: start;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .back-link {
+    .back-link,
+    .add-entry-button,
+    .entry-row,
+    .entry-card {
         transition: none;
+    }
+
+    .add-entry-button:hover {
+        transform: none;
     }
 }

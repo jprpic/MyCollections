@@ -40,3 +40,33 @@ export interface CreateCollectionInput {
 export type CreateCollectionResult =
     | { status: 'created'; collection: Collection }
     | { status: 'invalid-name' };
+
+export type CellValue = string | number | boolean;
+
+/** Non-empty cell values keyed by column id; an absent key is an empty cell. */
+export type CellValues = Record<string, CellValue>;
+
+export interface Entry {
+    id: string;
+    collectionId: string;
+    createdAt: string;
+}
+
+export interface EntryRow {
+    entry: Entry;
+    values: CellValues;
+}
+
+export type CreateEntryResult =
+    | { status: 'created'; row: EntryRow }
+    | { status: 'empty' }
+    | { status: 'collection-not-found' };
+
+export type UpdateEntryResult =
+    | { status: 'saved'; row: EntryRow }
+    | { status: 'empty' }
+    | { status: 'not-found' };
+
+export type DeleteEntryResult =
+    | { status: 'deleted' }
+    | { status: 'not-found' };

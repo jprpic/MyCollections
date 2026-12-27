@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { EntityRecord, NewEntity, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
+import { EntityRecord, NewEntity, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
 function createRepository(): SyncRepository {
     return new SyncRepository(`mycollections-sync-test-${crypto.randomUUID()}`);
@@ -23,6 +23,22 @@ async function putRaw<T>(databaseName: string, storeName: string, record: T): Pr
             const transaction = database.transaction(storeName, 'readwrite');
             transaction.objectStore(storeName).put(record);
             transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error);
+        });
+    } finally {
+        database.close();
+    }
+}
+
+async function getRaw<T>(databaseName: string, storeName: string, key: string): Promise<T | undefined> {
+    const database = await openRawDatabase(databaseName);
+    try {
+        return await new Promise<T | undefined>((resolve, reject) => {
+            const transaction = database.transaction(storeName, 'readonly');
+            const request = transaction.objectStore(storeName).get(key);
+            let result: T | undefined;
+            request.onsuccess = () => { result = request.result as T | undefined; };
+            transaction.oncomplete = () => resolve(result);
             transaction.onabort = () => reject(transaction.error);
         });
     } finally {
@@ -197,6 +213,280 @@ describe('SyncRepository', () => {
         expect((await repository.listOutbox('other-owner')).map((operation) => operation.entityId))
             .toEqual(['other-collection']);
         expect(await repository.listOutbox('nobody')).toEqual([]);
+    });
+
+    it('applies creates and patches in one transaction without touching the create snapshot', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        const cellFields = {
+            collectionId: 'collection-1',
+            entryId: 'entry-1',
+            columnId: 'column-1',
+            value: 'Old',
+        };
+
+        await repository.apply('guest', {
+            creates: [
+                {
+                    entityType: 'entry',
+                    id: 'entry-1',
+                    fields: { collectionId: 'collection-1', createdAt: '2026-12-27T10:00:00.000Z' },
+                },
+                { entityType: 'entry_value', id: 'cell-1', fields: cellFields },
+            ],
+            patches: [
+                { entityType: 'entry_value', id: 'cell-1', field: 'value', value: 'New' },
+            ],
+        });
+
+        const cell = await repository.getLive('guest', 'entry_value', 'cell-1');
+        expect(cell?.fields).toEqual({ ...cellFields, value: 'New' });
+
+        const outbox = await repository.listOutbox('guest');
+        const createOperation = outbox.find((operation) =>
+            operation.entityType === 'entry_value' && operation.kind === 'create',
+        )!;
+        expect(createOperation.createFields).toEqual(cellFields);
+        expect(createOperation.value).toBeNull();
+        const patchOperation = outbox.find((operation) =>
+            operation.entityType === 'entry_value' && operation.kind === 'patch',
+        )!;
+        expect(patchOperation).toMatchObject({
+            ownerId: 'guest',
+            entityType: 'entry_value',
+            entityId: 'cell-1',
+            field: 'value',
+            value: 'New',
+            version: 1,
+            operationId: null,
+            submitted: false,
+            failed: false,
+            createFields: null,
+        });
+        expect(patchOperation.createdAt).toEqual(expect.any(Number));
+    });
+
+    it('coalesces patches per field, bumping the version and preserving createdAt', async () => {
+        const repository = createRepository();
+        await repository.create('guest', [
+            {
+                entityType: 'collection',
+                id: 'collection-1',
+                fields: { name: 'Vinyls', description: 'Old' },
+            },
+        ]);
+
+        await repository.apply('guest', {
+            patches: [
+                { entityType: 'collection', id: 'collection-1', field: 'name', value: 'Records' },
+            ],
+        });
+        const firstPatch = (await repository.listOutbox('guest', 'collection'))
+            .find((operation) => operation.kind === 'patch')!;
+
+        await repository.apply('guest', {
+            patches: [
+                { entityType: 'collection', id: 'collection-1', field: 'name', value: 'LPs' },
+                { entityType: 'collection', id: 'collection-1', field: 'description', value: 'New' },
+            ],
+        });
+
+        const outbox = await repository.listOutbox('guest', 'collection');
+        const patchOperations = outbox.filter((operation) => operation.kind === 'patch');
+        expect(patchOperations).toHaveLength(2);
+        const namePatch = patchOperations.find((operation) => operation.field === 'name')!;
+        expect(namePatch.value).toBe('LPs');
+        expect(namePatch.version).toBe(2);
+        expect(namePatch.createdAt).toBe(firstPatch.createdAt);
+        const descriptionPatch = patchOperations.find((operation) => operation.field === 'description')!;
+        expect(descriptionPatch).toMatchObject({ value: 'New', version: 1 });
+
+        const record = await repository.getLive('guest', 'collection', 'collection-1');
+        expect(record?.fields).toEqual({ name: 'LPs', description: 'New' });
+        const createOperation = outbox.find((operation) => operation.kind === 'create')!;
+        expect(createOperation.createFields).toEqual({ name: 'Vinyls', description: 'Old' });
+    });
+
+    it('skips patches for missing or locally deleted entities', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            { entityType: 'entry', id: 'live', fields: { value: 'a' } },
+        ]);
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify(['guest', 'entry', 'deleted']),
+            ownerId: 'guest',
+            entityType: 'entry',
+            id: 'deleted',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { value: 'a' },
+        });
+        const outboxBefore = await repository.listOutbox('guest');
+
+        await repository.apply('guest', {
+            patches: [
+                { entityType: 'entry', id: 'missing', field: 'value', value: 'x' },
+                { entityType: 'entry', id: 'deleted', field: 'value', value: 'x' },
+            ],
+        });
+
+        expect(await repository.listOutbox('guest')).toEqual(outboxBefore);
+        const deleted = await getRaw<EntityRecord>(
+            databaseName, 'entities', JSON.stringify(['guest', 'entry', 'deleted']),
+        );
+        expect(deleted?.fields['value']).toBe('a');
+        expect((await repository.getLive('guest', 'entry', 'live'))?.fields['value']).toBe('a');
+    });
+
+    it('cancels an unsubmitted create by removing the entity, children, and all outbox ops', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: '2026-12-27T10:00:00.000Z' },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-1',
+                    value: 'x',
+                },
+            },
+        ]);
+
+        await repository.apply('guest', {
+            deletes: [{
+                entityType: 'entry',
+                id: 'entry-1',
+                children: [{ entityType: 'entry_value', id: 'cell-1' }],
+            }],
+        });
+
+        expect(await repository.readLive('guest', 'entry')).toEqual([]);
+        expect(await repository.readLive('guest', 'entry_value')).toEqual([]);
+        expect(await repository.listOutbox('guest')).toEqual([]);
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify(['guest', 'entry', 'entry-1']),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify(['guest', 'entry_value', 'cell-1']),
+        )).toBeUndefined();
+    });
+
+    it('tombstones an acknowledged entity, queues a delete op, and purges children and patch ops', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: '2026-12-27T10:00:00.000Z', note: 'a' },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-1',
+                    value: 'x',
+                },
+            },
+        ]);
+        const entryCreate = (await repository.listOutbox('guest', 'entry'))
+            .find((operation) => operation.kind === 'create')!;
+        await putRaw<OutboxOperation>(databaseName, 'outbox', {
+            ...entryCreate,
+            submitted: true,
+            operationId: 'acknowledged-op',
+            createdAt: 123,
+        });
+        await repository.apply('guest', {
+            patches: [{ entityType: 'entry', id: 'entry-1', field: 'note', value: 'b' }],
+        });
+
+        await repository.apply('guest', {
+            deletes: [{
+                entityType: 'entry',
+                id: 'entry-1',
+                children: [{ entityType: 'entry_value', id: 'cell-1' }],
+            }],
+        });
+
+        const rawEntry = await getRaw<EntityRecord>(
+            databaseName, 'entities', JSON.stringify(['guest', 'entry', 'entry-1']),
+        );
+        expect(rawEntry?.deletedLocally).toBe(true);
+        expect(await getRaw(
+            databaseName, 'entities', JSON.stringify(['guest', 'entry_value', 'cell-1']),
+        )).toBeUndefined();
+
+        const outbox = await repository.listOutbox('guest');
+        const entryOperations = outbox.filter((operation) => operation.entityType === 'entry');
+        expect(entryOperations.map((operation) => operation.kind).sort())
+            .toEqual(['create', 'delete']);
+        const createOperation = entryOperations.find((operation) => operation.kind === 'create')!;
+        expect(createOperation).toMatchObject({
+            submitted: true,
+            operationId: 'acknowledged-op',
+            createdAt: 123,
+        });
+        const deleteOperation = entryOperations.find((operation) => operation.kind === 'delete')!;
+        expect(deleteOperation).toMatchObject({
+            ownerId: 'guest',
+            entityType: 'entry',
+            entityId: 'entry-1',
+            field: null,
+            value: null,
+            submitted: false,
+            failed: false,
+            createFields: null,
+        });
+        expect(deleteOperation.operationId).toEqual(expect.any(String));
+        expect(deleteOperation.operationId?.length).toBeGreaterThan(0);
+        expect(outbox.filter((operation) => operation.kind === 'patch')).toEqual([]);
+        expect(outbox.filter((operation) => operation.entityType === 'entry_value')).toEqual([]);
+    });
+
+    it('leaves no entity or outbox operation behind when the apply transaction aborts', async () => {
+        const repository = createRepository();
+        const originalPut = IDBObjectStore.prototype.put;
+        let putCount = 0;
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            putCount++;
+            if (putCount === 2) {
+                throw new Error('Simulated apply failure');
+            }
+            return key === undefined
+                ? originalPut.call(this, value as never)
+                : originalPut.call(this, value as never, key);
+        });
+
+        try {
+            await expect(repository.apply('guest', {
+                creates: [
+                    { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+                    { entityType: 'column', id: 'column-1', fields: { collectionId: 'collection-1' } },
+                ],
+            })).rejects.toThrow('Simulated apply failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        expect(putCount).toBe(2);
+        expect(await repository.readLive('guest', 'collection')).toEqual([]);
+        expect(await repository.readLive('guest', 'column')).toEqual([]);
+        expect(await repository.listOutbox('guest')).toEqual([]);
     });
 
     it('uses a dedicated test database token so suites do not share storage', () => {

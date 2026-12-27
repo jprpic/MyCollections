@@ -24,19 +24,21 @@ Design: [App shell and guest collections](./app-shell-and-guest-collections-impl
 
 ## Entries in the row form
 
+Design: [Entries in the row form](./entries-in-the-row-form-implementation-design.md)
+
 **Why:** A collection is useless until rows can go in it, and the row form is the only place entries are ever edited.
 
 **What to build:** The "Add entry" action opens the row form — a sheet on phones and a modal on wide screens — showing every column in column order with the input for its type. Saving creates the entry and its non-empty cells; a completely empty entry is refused with a quiet message; empty cells are allowed everywhere. Tapping a row in the table or a card on a phone opens the same row form pre-filled, and saving writes only the cells that changed. The row form offers Delete on an existing entry behind a confirmation. The collection view renders entries in the wide table with a sticky header and, on phones, as cards whose headline is the first column's value and whose remaining non-empty values are label/value lines; both layouts open the same row form. Entries render in creation order for now (default sorted view arrives with Sort and filter).
 
 **Blocked by:** App shell and guest collections
 
-- [ ] "Add entry" opens the row form (sheet on phone, modal wide) with every column in order and the right input per type.
-- [ ] Saving an entry with at least one non-empty cell creates it immediately in the list; a completely empty entry is refused with a quiet message and nothing is written.
-- [ ] Empty cells are accepted in every data type and render blank.
-- [ ] Tapping a row or card opens the same row form pre-filled; saving writes only changed cells as minimal outbox operations.
-- [ ] Deleting an entry requires a confirmation and removes it from the list and local store.
-- [ ] Wide screens show a table with a sticky header; phones show cards headed by the first column's value with remaining non-empty values as label/value lines; both open the row form.
-- [ ] Rendered tests cover the row form inputs, empty-entry refusal, changed-only saves, delete confirmation, and both layouts.
+- [x] "Add entry" opens the row form (sheet on phone, modal wide) with every column in order and the right input per type.
+- [x] Saving an entry with at least one non-empty cell creates it immediately in the list; a completely empty entry is refused with a quiet message and nothing is written.
+- [x] Empty cells are accepted in every data type and render blank.
+- [x] Tapping a row or card opens the same row form pre-filled; saving writes only changed cells as minimal outbox operations.
+- [x] Deleting an entry requires a confirmation and removes it from the list and local store.
+- [x] Wide screens show a table with a sticky header; phones show cards headed by the first column's value with remaining non-empty values as label/value lines; both open the row form.
+- [x] Rendered tests cover the row form inputs, empty-entry refusal, changed-only saves, delete confirmation, and both layouts.
 
 ## Edit table with typed columns
 

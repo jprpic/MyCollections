@@ -34,6 +34,30 @@ export interface NewEntity {
     fields: Record<string, unknown>;
 }
 
+export interface EntityPatch {
+    entityType: SyncEntityType;
+    id: string;
+    field: string;
+    value: unknown;
+}
+
+export interface EntityChild {
+    entityType: SyncEntityType;
+    id: string;
+}
+
+export interface EntityDelete {
+    entityType: SyncEntityType;
+    id: string;
+    children?: EntityChild[];
+}
+
+export interface RepositoryChangeSet {
+    creates?: NewEntity[];
+    patches?: EntityPatch[];
+    deletes?: EntityDelete[];
+}
+
 export const SYNC_DATABASE_NAME = new InjectionToken<string>('SYNC_DATABASE_NAME', {
     providedIn: 'root',
     factory: () => 'mycollections-sync-db',
@@ -102,6 +126,194 @@ export class SyncRepository {
             for (const operation of operations) outbox.put(operation);
             const entityStore = transaction.objectStore(entitiesStoreName);
             for (const record of records) entityStore.put(record);
+        });
+    }
+
+    /**
+     * Applies creates, per-field patches, and deletes for one owner in a single
+     * readwrite transaction, so either every change commits or none does.
+     */
+    async apply(ownerId: string, changeSet: RepositoryChangeSet): Promise<void> {
+        const creates = changeSet.creates ?? [];
+        const patches = changeSet.patches ?? [];
+        const deletes = changeSet.deletes ?? [];
+        if (creates.length === 0 && patches.length === 0 && deletes.length === 0) return;
+
+        const database = await this.openDatabase();
+        return new Promise<void>((resolve, reject) => {
+            const transaction = database.transaction([entitiesStoreName, outboxStoreName], 'readwrite');
+            let finished = false;
+            const fail = (error: unknown): void => {
+                if (finished) return;
+                finished = true;
+                reject(error);
+            };
+            transaction.oncomplete = () => {
+                if (finished) return;
+                finished = true;
+                resolve();
+            };
+            transaction.onabort = () => fail(
+                transaction.error ?? new Error('IndexedDB write transaction failed.'),
+            );
+
+            const entityStore = transaction.objectStore(entitiesStoreName);
+            const outboxStore = transaction.objectStore(outboxStoreName);
+
+            let pendingReads = 2;
+            let loadedEntities: EntityRecord[] = [];
+            let loadedOutbox: OutboxOperation[] = [];
+
+            const run = (): void => {
+                try {
+                    const entities = new Map(loadedEntities.map((record) => [record.key, record]));
+                    const outbox = new Map(loadedOutbox.map((operation) => [operation.key, operation]));
+                    const now = Date.now();
+
+                    const putEntity = (record: EntityRecord): void => {
+                        entities.set(record.key, record);
+                        entityStore.put(record);
+                    };
+                    const removeEntity = (key: string): void => {
+                        entities.delete(key);
+                        entityStore.delete(key);
+                    };
+                    const putOutbox = (operation: OutboxOperation): void => {
+                        outbox.set(operation.key, operation);
+                        outboxStore.put(operation);
+                    };
+                    const removeOutbox = (key: string): void => {
+                        outbox.delete(key);
+                        outboxStore.delete(key);
+                    };
+                    const removeOutboxFor = (
+                        entityType: SyncEntityType,
+                        entityId: string,
+                        keep?: (operation: OutboxOperation) => boolean,
+                    ): void => {
+                        for (const [key, operation] of Array.from(outbox.entries())) {
+                            if (operation.ownerId === ownerId
+                                && operation.entityType === entityType
+                                && operation.entityId === entityId
+                                && !(keep?.(operation) ?? false)) {
+                                removeOutbox(key);
+                            }
+                        }
+                    };
+
+                    for (const entity of creates) {
+                        putEntity({
+                            key: entityKey(ownerId, entity.entityType, entity.id),
+                            ownerId,
+                            entityType: entity.entityType,
+                            id: entity.id,
+                            serverRevision: null,
+                            deletedLocally: false,
+                            fields: entity.fields,
+                        });
+                        putOutbox({
+                            key: operationKey(ownerId, entity.entityType, entity.id, 'create'),
+                            ownerId,
+                            entityType: entity.entityType,
+                            entityId: entity.id,
+                            kind: 'create',
+                            field: null,
+                            value: null,
+                            version: 1,
+                            operationId: crypto.randomUUID(),
+                            submitted: false,
+                            createFields: { ...entity.fields },
+                            failed: false,
+                            createdAt: now,
+                        });
+                    }
+
+                    for (const patch of patches) {
+                        const key = entityKey(ownerId, patch.entityType, patch.id);
+                        const record = entities.get(key);
+                        if (!record || record.deletedLocally) continue;
+                        putEntity({ ...record, fields: { ...record.fields, [patch.field]: patch.value } });
+                        const patchKey = operationKey(ownerId, patch.entityType, patch.id, 'patch', patch.field);
+                        const previous = outbox.get(patchKey);
+                        putOutbox({
+                            key: patchKey,
+                            ownerId,
+                            entityType: patch.entityType,
+                            entityId: patch.id,
+                            kind: 'patch',
+                            field: patch.field,
+                            value: patch.value,
+                            version: previous ? previous.version + 1 : 1,
+                            operationId: null,
+                            submitted: false,
+                            createFields: null,
+                            failed: false,
+                            createdAt: previous ? previous.createdAt : now,
+                        });
+                    }
+
+                    for (const deletion of deletes) {
+                        const key = entityKey(ownerId, deletion.entityType, deletion.id);
+                        const record = entities.get(key);
+                        const children = deletion.children ?? [];
+                        const createOperation = outbox.get(
+                            operationKey(ownerId, deletion.entityType, deletion.id, 'create'),
+                        );
+
+                        if (createOperation && !createOperation.submitted) {
+                            removeEntity(key);
+                            removeOutboxFor(deletion.entityType, deletion.id);
+                            for (const child of children) {
+                                removeEntity(entityKey(ownerId, child.entityType, child.id));
+                                removeOutboxFor(child.entityType, child.id);
+                            }
+                            continue;
+                        }
+
+                        if (!record) continue;
+                        putEntity({ ...record, deletedLocally: true });
+                        removeOutboxFor(deletion.entityType, deletion.id,
+                            (operation) => operation.kind === 'create');
+                        putOutbox({
+                            key: operationKey(ownerId, deletion.entityType, deletion.id, 'delete'),
+                            ownerId,
+                            entityType: deletion.entityType,
+                            entityId: deletion.id,
+                            kind: 'delete',
+                            field: null,
+                            value: null,
+                            version: 1,
+                            operationId: crypto.randomUUID(),
+                            submitted: false,
+                            createFields: null,
+                            failed: false,
+                            createdAt: now,
+                        });
+                        for (const child of children) {
+                            removeEntity(entityKey(ownerId, child.entityType, child.id));
+                            removeOutboxFor(child.entityType, child.id);
+                        }
+                    }
+                } catch (error) {
+                    fail(error);
+                    try {
+                        transaction.abort();
+                    } catch {
+                        // The transaction is already aborted.
+                    }
+                }
+            };
+
+            const entityRequest = entityStore.getAll();
+            entityRequest.onsuccess = () => {
+                loadedEntities = entityRequest.result as EntityRecord[];
+                if (--pendingReads === 0) run();
+            };
+            const outboxRequest = outboxStore.getAll();
+            outboxRequest.onsuccess = () => {
+                loadedOutbox = outboxRequest.result as OutboxOperation[];
+                if (--pendingReads === 0) run();
+            };
         });
     }
 

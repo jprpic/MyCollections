@@ -1,0 +1,157 @@
+<div
+    class="row-form-backdrop"
+    [class.backdrop-sheet]="!layout.isWide()"
+    [class.backdrop-modal]="layout.isWide()"
+>
+    <section
+        class="row-form-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="row-form-title"
+        [class.row-form-sheet]="!layout.isWide()"
+        [class.row-form-modal]="layout.isWide()"
+    >
+        <h2 id="row-form-title">{{ mode() === 'edit' ? 'Edit entry' : 'Add entry' }}</h2>
+
+        <form class="row-form" novalidate (submit)="save($event)">
+            @for (column of columns(); track column.id) {
+                <div class="row-form-field">
+                    <label [for]="fieldId(column)">{{ column.label }}</label>
+
+                    @switch (column.dataType) {
+                        @case ('text') {
+                            <input
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                type="text"
+                                autocomplete="off"
+                                [value]="draftText(column.id)"
+                                [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
+                                [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
+                                (input)="setDraft(column.id, $any($event.target).value)"
+                            >
+                        }
+                        @case ('number') {
+                            <input
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                type="number"
+                                step="1"
+                                [value]="draftText(column.id)"
+                                [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
+                                [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
+                                (input)="setDraft(column.id, $any($event.target).value)"
+                            >
+                        }
+                        @case ('decimal') {
+                            <input
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                type="number"
+                                step="any"
+                                [value]="draftText(column.id)"
+                                [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
+                                [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
+                                (input)="setDraft(column.id, $any($event.target).value)"
+                            >
+                        }
+                        @case ('date') {
+                            <input
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                type="date"
+                                [value]="draftText(column.id)"
+                                [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
+                                [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
+                                (input)="setDraft(column.id, $any($event.target).value)"
+                            >
+                        }
+                        @case ('bool') {
+                            <input
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                class="checkbox-input"
+                                type="checkbox"
+                                [checked]="draftChecked(column.id)"
+                                (change)="setDraft(column.id, $any($event.target).checked)"
+                            >
+                        }
+                        @case ('enum') {
+                            <select
+                                [id]="fieldId(column)"
+                                data-row-form-input
+                                [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
+                                [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
+                                (change)="setDraft(column.id, $any($event.target).value)"
+                            >
+                                <option value="" [selected]="draftText(column.id) === ''"></option>
+                                @for (option of column.enumValues ?? []; track option.id) {
+                                    <option
+                                        [value]="option.id"
+                                        [selected]="draftText(column.id) === option.id"
+                                    >{{ option.label }}</option>
+                                }
+                            </select>
+                        }
+                    }
+
+                    @if (fieldErrors()[column.id]; as message) {
+                        <p [id]="fieldErrorId(column)" class="field-message" role="status">{{ message }}</p>
+                    }
+                </div>
+            }
+
+            @if (emptyMessage(); as message) {
+                <p class="empty-entry-message" role="status">{{ message }}</p>
+            }
+
+            @if (errorMessage(); as message) {
+                <p class="form-error" role="alert">{{ message }}</p>
+            }
+
+            @if (confirmingDelete()) {
+                <div class="delete-confirm" role="group" aria-label="Confirm delete">
+                    <p class="delete-confirm-text">Delete this entry? Its values will be removed.</p>
+                    <div class="delete-confirm-actions">
+                        <button
+                            type="button"
+                            class="keep-entry-button"
+                            [disabled]="busy()"
+                            (click)="cancelDelete()"
+                        >
+                            Keep entry
+                        </button>
+                        <button
+                            type="button"
+                            class="confirm-delete-button"
+                            [disabled]="busy()"
+                            (click)="confirmDelete()"
+                        >
+                            Delete entry
+                        </button>
+                    </div>
+                </div>
+            } @else {
+                <div class="form-actions">
+                    @if (mode() === 'edit') {
+                        <button
+                            type="button"
+                            class="delete-entry-button"
+                            [disabled]="busy()"
+                            (click)="requestDelete()"
+                        >
+                            Delete
+                        </button>
+                    }
+                    <span class="form-actions-spacer"></span>
+                    <button type="button" class="cancel-button" [disabled]="busy()" (click)="cancel()">
+                        Cancel
+                    </button>
+                    <button type="submit" class="save-button" [disabled]="busy()">
+                        {{ busy() ? 'Saving…' : 'Save' }}
+                    </button>
+                </div>
+            }
+        </form>
+    </section>
+</div>

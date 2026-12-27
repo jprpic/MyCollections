@@ -4,7 +4,15 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterOutlet } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { CollectionDetails, Column } from '../../models/library.model';
+import {
+    CellValues,
+    CollectionDetails,
+    Column,
+    CreateEntryResult,
+    DeleteEntryResult,
+    EntryRow,
+    UpdateEntryResult,
+} from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { CollectionPageComponent } from './collection-page';
@@ -60,11 +68,26 @@ function collectionDetails(
     };
 }
 
+function entryRow(
+    id: string,
+    values: CellValues,
+    createdAt = '2026-12-27T10:05:00.000Z',
+): EntryRow {
+    return {
+        entry: { id, collectionId: 'collection-1', createdAt },
+        values,
+    };
+}
+
 describe('CollectionPageComponent', () => {
     let library: {
         getCollection: ReturnType<typeof vi.fn<(id: string) => Promise<CollectionDetails | null>>>;
         listCollections: ReturnType<typeof vi.fn>;
         createCollection: ReturnType<typeof vi.fn>;
+        listEntries: ReturnType<typeof vi.fn<(collectionId: string) => Promise<EntryRow[]>>>;
+        createEntry: ReturnType<typeof vi.fn<(collectionId: string, values: CellValues) => Promise<CreateEntryResult>>>;
+        updateEntry: ReturnType<typeof vi.fn<(entryId: string, values: CellValues) => Promise<UpdateEntryResult>>>;
+        deleteEntry: ReturnType<typeof vi.fn<(entryId: string) => Promise<DeleteEntryResult>>>;
     };
     let isWide: WritableSignal<boolean>;
 
@@ -74,6 +97,10 @@ describe('CollectionPageComponent', () => {
             getCollection: vi.fn(async () => null),
             listCollections: vi.fn(async () => []),
             createCollection: vi.fn(),
+            listEntries: vi.fn(async () => []),
+            createEntry: vi.fn(async () => ({ status: 'empty' })),
+            updateEntry: vi.fn(async () => ({ status: 'not-found' })),
+            deleteEntry: vi.fn(async () => ({ status: 'not-found' })),
         };
         isWide = signal(false);
         await TestBed.configureTestingModule({
@@ -105,6 +132,22 @@ describe('CollectionPageComponent', () => {
         await router.navigateByUrl(url);
         await settle(fixture);
         return { fixture, host: fixture.nativeElement as HTMLElement, router };
+    }
+
+    function typeInto(
+        fixture: ComponentFixture<TestHostComponent>,
+        element: HTMLInputElement | HTMLSelectElement,
+        value: string,
+    ): void {
+        element.value = value;
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input'));
+        fixture.detectChanges();
+    }
+
+    function submitRowForm(fixture: ComponentFixture<TestHostComponent>, host: HTMLElement): void {
+        host.querySelector('app-row-form form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
     }
 
     it('shows the collection name and description', async () => {
@@ -183,5 +226,176 @@ describe('CollectionPageComponent', () => {
 
         expect(router.url).toBe('/');
         expect(host.querySelector('.test-home-route')).not.toBeNull();
+    });
+
+    it('loads entries and renders formatted rows in the wide table with blank empty cells', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-2': 'Pink Floyd' }),
+            entryRow('entry-2', { 'column-1': 'Wish You Were Here' }),
+        ]);
+        isWide.set(true);
+        const { host } = await renderAt('/collections/collection-1');
+
+        expect(library.listEntries).toHaveBeenCalledWith('collection-1');
+        const rows = Array.from(host.querySelectorAll('.collection-table tbody tr.entry-row'));
+        expect(rows).toHaveLength(2);
+        expect(Array.from(rows[0].querySelectorAll('td')).map((cell) => cell.textContent?.trim()))
+            .toEqual(['Dark Side', 'Pink Floyd']);
+        expect(Array.from(rows[1].querySelectorAll('td')).map((cell) => cell.textContent?.trim()))
+            .toEqual(['Wish You Were Here', '']);
+        expect(host.querySelector('.collection-empty')).toBeNull();
+    });
+
+    it('opens the create row form from Add entry, saves, closes, and reloads the list', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const newRow = entryRow('entry-new', { 'column-1': 'New Record' });
+        library.listEntries
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([newRow]);
+        library.createEntry.mockResolvedValue({ status: 'created', row: newRow });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Add entry');
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, '  New Record  ');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(library.createEntry).toHaveBeenCalledWith('collection-1', { 'column-1': 'New Record' });
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('.entry-row')?.textContent).toContain('New Record');
+    });
+
+    it('opens the prefilled edit form from a table row and saves via updateEntry', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const row = entryRow('entry-1', { 'column-1': 'Dark Side', 'column-2': 'Pink Floyd' });
+        library.listEntries.mockResolvedValue([row]);
+        library.updateEntry.mockResolvedValue({ status: 'saved', row });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLElement>('.entry-row')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Edit entry');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-1')!.value).toBe('Dark Side');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-2')!.value).toBe('Pink Floyd');
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-2')!, 'Floyd');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(library.updateEntry).toHaveBeenCalledWith('entry-1', {
+            'column-1': 'Dark Side',
+            'column-2': 'Floyd',
+        });
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+    });
+
+    it('opens the row form from the focusable row open button', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.entry-open-button')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Edit entry');
+    });
+
+    it('renders phone cards with a headline and non-empty label/value lines that open the row form', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-2': 'Pink Floyd' }),
+            entryRow('entry-2', { 'column-1': 'Wish You Were Here' }),
+        ]);
+        isWide.set(false);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        const cards = Array.from(host.querySelectorAll<HTMLButtonElement>('.entry-card'));
+        expect(cards).toHaveLength(2);
+        expect(cards[0].querySelector('.entry-card-headline')?.textContent).toContain('Dark Side');
+        const lines = Array.from(cards[0].querySelectorAll('.entry-card-line'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0].querySelector('.entry-card-label')?.textContent).toContain('Artist');
+        expect(lines[0].querySelector('.entry-card-value')?.textContent).toContain('Pink Floyd');
+        expect(cards[1].querySelector('.entry-card-headline')?.textContent).toContain('Wish You Were Here');
+        expect(cards[1].querySelectorAll('.entry-card-line')).toHaveLength(0);
+        expect(host.querySelector('.collection-empty')).toBeNull();
+
+        cards[0].click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector('#row-form-title')?.textContent).toContain('Edit entry');
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-1')!.value).toBe('Dark Side');
+    });
+
+    it('deletes an entry after confirmation and reloads the list', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries
+            .mockResolvedValueOnce([entryRow('entry-1', { 'column-1': 'Dark Side' })])
+            .mockResolvedValueOnce([]);
+        library.deleteEntry.mockResolvedValue({ status: 'deleted' });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLElement>('.entry-row')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.delete-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.delete-confirm')).not.toBeNull();
+        host.querySelector<HTMLButtonElement>('.confirm-delete-button')!.click();
+        await settle(fixture);
+
+        expect(library.deleteEntry).toHaveBeenCalledWith('entry-1');
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('.entry-row')).toBeNull();
+        expect(host.querySelector('.collection-empty')).not.toBeNull();
+    });
+
+    it('keeps the row form open with a quiet error when saving fails', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.createEntry.mockRejectedValue(new Error('storage failed'));
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, 'Dark Side');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector('app-row-form .form-error')?.textContent).toContain('Could not save');
+        expect(library.listEntries).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes an open row form when the route collection id changes', async () => {
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-1'
+                ? collectionDetails('collection-1', 'Vinyls')
+                : collectionDetails('collection-2', 'Books', null),
+        );
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+
+        await router.navigateByUrl('/collections/collection-2');
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Books');
     });
 });
