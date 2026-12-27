@@ -6,19 +6,21 @@ Work the **frontier**: any ticket whose blockers are all done. Work one ticket p
 
 ## App shell and guest collections
 
+Design: [App shell and guest collections](./app-shell-and-guest-collections-implementation-design.md)
+
 **Why:** A guest must be able to open the app and keep a list in seconds, with no account, no spinner, and no network.
 
 **What to build:** The installable PWA shell reused from OurLife: the app opens straight onto local data with no network round trip, the offline shell and service-worker updates apply automatically on launch and return to the foreground (no update prompt), and the menu offers Reload app. The build-config verification script runs in the test run and builds both configurations. A guest owner scope keeps every entity and its outbox operations in IndexedDB; every write writes an outbox operation and mutates local data in one transaction before any read. The My collections screen lists the guest's collections newest first by creation time with an empty state that explains how to create the first collection, and a "Create new..." action offering Collection (Bundle arrives with the Bundles ticket). Creating a collection takes a name (required) and optional description and creates a single text column labelled Name at position 1, then opens the collection view. The collection view shows the name and description, an empty table on wide screens and empty cards on phones, and a clear empty state. An unknown or missing collection id shows the app's not-found page.
 
 **Blocked by:** None — can start immediately
 
-- [ ] The app installs as a PWA, opens directly on local data with no loading wall, and works fully offline.
-- [ ] A waiting update applies automatically on launch and on return to the foreground; the menu offers Reload app; both build configurations pass the build-config verification in the test run.
-- [ ] Guest collections live in IndexedDB under the guest owner scope; every write queues an outbox operation before local mutation in one transaction.
-- [ ] The home screen lists collections newest first by creation time, shows the first-run empty state, and offers "Create new..." with a Collection choice.
-- [ ] Creating a collection with a name and optional description creates the single Name text column at position 1 and opens the collection.
-- [ ] The collection view renders an empty table on wide screens and empty cards on phones with a clear empty state, and shows the collection name and description.
-- [ ] A missing or unknown collection id renders the app's not-found page.
+- [x] The app installs as a PWA, opens directly on local data with no loading wall, and works fully offline.
+- [x] A waiting update applies automatically on launch and on return to the foreground; the menu offers Reload app; both build configurations pass the build-config verification in the test run.
+- [x] Guest collections live in IndexedDB under the guest owner scope; every write queues an outbox operation before local mutation in one transaction.
+- [x] The home screen lists collections newest first by creation time, shows the first-run empty state, and offers "Create new..." with a Collection choice.
+- [x] Creating a collection with a name and optional description creates the single Name text column at position 1 and opens the collection.
+- [x] The collection view renders an empty table on wide screens and empty cards on phones with a clear empty state, and shows the collection name and description.
+- [x] A missing or unknown collection id renders the app's not-found page.
 
 ## Entries in the row form
 

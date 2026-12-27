@@ -1,0 +1,117 @@
+import '@angular/compiler';
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { App } from './app';
+import { routes } from './app.routes';
+import { AppUpdateService } from './services/app-update.service';
+import { LayoutService } from './services/layout.service';
+import { LibraryService } from './services/library.service';
+
+describe('App', () => {
+    let library: {
+        listCollections: ReturnType<typeof vi.fn>;
+        getCollection: ReturnType<typeof vi.fn>;
+        createCollection: ReturnType<typeof vi.fn>;
+    };
+    let updates: { reloadApp: ReturnType<typeof vi.fn> };
+
+    beforeEach(async () => {
+        library = {
+            listCollections: vi.fn(async () => []),
+            getCollection: vi.fn(async () => null),
+            createCollection: vi.fn(),
+        };
+        updates = {
+            reloadApp: vi.fn(async () => undefined),
+        };
+        await TestBed.configureTestingModule({
+            imports: [App],
+            providers: [
+                provideRouter(routes),
+                { provide: LibraryService, useValue: library },
+                { provide: AppUpdateService, useValue: updates },
+                { provide: LayoutService, useValue: { isWide: signal(false) } },
+            ],
+        }).compileComponents();
+    });
+
+    it('renders the shell immediately with the title and no loading splash', () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+
+        expect(host.querySelector('.app-shell')).not.toBeNull();
+        expect(host.querySelector('.app-startup')).toBeNull();
+        expect(host.querySelector('h1')?.textContent).toContain('MyCollections');
+        expect(host.querySelector('app-app-menu')).not.toBeNull();
+        expect(host.querySelector('router-outlet')).not.toBeNull();
+    });
+
+    it('opens the menu, exposes its state, and runs Reload app from it', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+        const trigger = host.querySelector<HTMLButtonElement>('.menu-trigger')!;
+
+        expect(trigger.getAttribute('aria-label')).toBe('Menu');
+        expect(trigger.getAttribute('aria-controls')).toBe('app-menu-panel');
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+        trigger.click();
+        fixture.detectChanges();
+
+        expect(trigger.getAttribute('aria-expanded')).toBe('true');
+        expect(host.querySelector('#app-menu-panel')).not.toBeNull();
+        const reload = host.querySelector<HTMLButtonElement>('[data-menu-action="reload"]')!;
+        expect(reload.textContent).toContain('Reload app');
+
+        reload.click();
+        await fixture.whenStable();
+
+        expect(updates.reloadApp).toHaveBeenCalledOnce();
+    });
+
+    it('closes the menu on Escape with focus returned and on an outside click', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+        const trigger = host.querySelector<HTMLButtonElement>('.menu-trigger')!;
+
+        trigger.click();
+        fixture.detectChanges();
+        expect(host.querySelector('#app-menu-panel')).not.toBeNull();
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('#app-menu-panel')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+
+        trigger.click();
+        fixture.detectChanges();
+        expect(host.querySelector('#app-menu-panel')).not.toBeNull();
+
+        document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fixture.detectChanges();
+
+        expect(host.querySelector('#app-menu-panel')).toBeNull();
+    });
+
+    it('renders the shared not-found page for an unknown route', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/does-not-exist');
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('#not-found-title')?.textContent).toContain('Not found');
+        expect(host.querySelector('.not-found-link')).not.toBeNull();
+    });
+});

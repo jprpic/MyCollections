@@ -1,0 +1,66 @@
+:host {
+    display: block;
+    min-height: 100dvh;
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+}
+
+.app-shell {
+    min-height: 100dvh;
+    max-width: 980px;
+    margin: 0 auto;
+    padding: calc(22px + env(safe-area-inset-top)) 22px calc(56px + env(safe-area-inset-bottom));
+}
+
+.app-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.app-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+    color: var(--text);
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    text-transform: uppercase;
+}
+
+.brand-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, var(--surface) 0 18%, var(--ink) 19% 32%, var(--accent) 33% 100%);
+}
+
+.page-content {
+    padding-top: 30px;
+}
+
+@media (max-width: 380px) {
+    .app-shell {
+        padding-right: 14px;
+        padding-left: 14px;
+    }
+
+    .app-header {
+        gap: 8px;
+    }
+
+    .app-brand {
+        font-size: .95rem;
+    }
+}

@@ -1,0 +1,61 @@
+<section class="home-page" aria-labelledby="home-title">
+    <div class="home-header">
+        <h2 id="home-title">My collections</h2>
+        <div class="create-area">
+            <button
+                type="button"
+                class="create-new-button"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="choiceOpen()"
+                (click)="toggleChoice()"
+            >
+                Create new...
+            </button>
+            @if (choiceOpen()) {
+                <div class="create-choice" role="menu" aria-label="Create new">
+                    <button
+                        type="button"
+                        role="menuitem"
+                        class="create-choice-collection"
+                        (click)="chooseCollection()"
+                    >
+                        Collection
+                    </button>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (loadError(); as message) {
+        <p class="home-error" role="alert">{{ message }}</p>
+    } @else if (!loaded()) {
+        <div class="home-loading" aria-hidden="true"></div>
+    } @else if (collections().length === 0) {
+        <div class="home-empty">
+            <p class="home-empty-title">No collections yet</p>
+            <p>Choose <strong>Create new...</strong> to make your first collection.</p>
+        </div>
+    } @else {
+        <ul class="collection-list">
+            @for (collection of collections(); track collection.id) {
+                <li class="collection-list-item">
+                    <a class="collection-card" [routerLink]="['/collections', collection.id]">
+                        <span class="collection-card-name">{{ collection.name }}</span>
+                        @if (collection.description) {
+                            <span class="collection-card-description">{{ collection.description }}</span>
+                        }
+                    </a>
+                </li>
+            }
+        </ul>
+    }
+
+    @if (createOpen()) {
+        <app-create-collection-form
+            [submitting]="creating()"
+            [submitError]="createError()"
+            (submitted)="createCollection($event)"
+            (cancelled)="closeCreateForm()"
+        ></app-create-collection-form>
+    }
+</section>

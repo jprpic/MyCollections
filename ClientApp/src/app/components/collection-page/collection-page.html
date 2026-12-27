@@ -1,0 +1,36 @@
+@if (notFound()) {
+    <app-not-found-page></app-not-found-page>
+} @else if (loadError(); as message) {
+    <p class="collection-error" role="alert">{{ message }}</p>
+} @else if (details(); as view) {
+    <section class="collection-page" aria-labelledby="collection-title">
+        <a class="back-link" routerLink="/"><span aria-hidden="true">&larr;</span> Back</a>
+
+        <header class="collection-header">
+            <h2 id="collection-title" class="collection-name">{{ view.collection.name }}</h2>
+            @if (view.collection.description) {
+                <p class="collection-description">{{ view.collection.description }}</p>
+            }
+        </header>
+
+        @if (layout.isWide()) {
+            <div class="collection-table-wrap">
+                <table class="collection-table" [attr.aria-label]="view.collection.name + ' entries'">
+                    <thead>
+                        <tr>
+                            @for (column of view.columns; track column.id) {
+                                <th scope="col">{{ column.label }}</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+                <p class="collection-empty">No entries yet. Entries you add will show up here.</p>
+            </div>
+        } @else {
+            <div class="collection-cards">
+                <p class="collection-empty">No entries yet. Entries you add will show up here.</p>
+            </div>
+        }
+    </section>
+}
