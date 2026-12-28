@@ -58,6 +58,10 @@ export interface RepositoryChangeSet {
     deletes?: EntityDelete[];
 }
 
+export interface GuestClaimResult {
+    claimed: number;
+}
+
 export const SYNC_DATABASE_NAME = new InjectionToken<string>('SYNC_DATABASE_NAME', {
     providedIn: 'root',
     factory: () => 'mycollections-sync-db',
@@ -79,6 +83,41 @@ function operationKey(
     field?: string,
 ): string {
     return JSON.stringify([ownerId, entityType, entityId, kind, field ?? null]);
+}
+
+const claimableEntityTypes: SyncEntityType[] = [
+    'bundle',
+    'collection',
+    'column',
+    'entry',
+    'entry_value',
+];
+
+function compareStrings(left: string, right: string): number {
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function fieldCreatedAt(record: EntityRecord): string {
+    const value = record.fields['createdAt'];
+    return typeof value === 'string' ? value : '';
+}
+
+function cloneFields(fields: Record<string, unknown>): Record<string, unknown> {
+    if (typeof structuredClone === 'function') return structuredClone(fields);
+    return JSON.parse(JSON.stringify(fields)) as Record<string, unknown>;
+}
+
+function recordOwnerId(record: { ownerId?: unknown; key?: unknown }): string | null {
+    if (typeof record.ownerId === 'string') return record.ownerId;
+    if (typeof record.key === 'string') {
+        try {
+            const parsed: unknown = JSON.parse(record.key);
+            if (Array.isArray(parsed) && typeof parsed[0] === 'string') return parsed[0];
+        } catch {
+            // Not a JSON-array key, so no owner can be derived from it.
+        }
+    }
+    return null;
 }
 
 /**
@@ -312,6 +351,146 @@ export class SyncRepository {
             const outboxRequest = outboxStore.getAll();
             outboxRequest.onsuccess = () => {
                 loadedOutbox = outboxRequest.result as OutboxOperation[];
+                if (--pendingReads === 0) run();
+            };
+        });
+    }
+
+    /**
+     * Moves every live guest entity into the account scope as fresh creates in
+     * dependency order, merging with existing account records, then clears the guest
+     * scope. The whole claim runs in one transaction, so a failure leaves guest data
+     * intact and account data untouched.
+     */
+    async claimScope(guestOwnerId: string, accountOwnerId: string): Promise<GuestClaimResult> {
+        const database = await this.openDatabase();
+        return new Promise<GuestClaimResult>((resolve, reject) => {
+            const transaction = database.transaction(
+                [entitiesStoreName, outboxStoreName, cursorsStoreName],
+                'readwrite',
+            );
+            let finished = false;
+            let outcome: GuestClaimResult = { claimed: 0 };
+            const fail = (error: unknown): void => {
+                if (finished) return;
+                finished = true;
+                reject(error);
+            };
+            transaction.oncomplete = () => {
+                if (finished) return;
+                finished = true;
+                resolve(outcome);
+            };
+            transaction.onabort = () => fail(
+                transaction.error ?? new Error('IndexedDB claim transaction failed.'),
+            );
+
+            const entityStore = transaction.objectStore(entitiesStoreName);
+            const outboxStore = transaction.objectStore(outboxStoreName);
+            const cursorStore = transaction.objectStore(cursorsStoreName);
+
+            let pendingReads = 3;
+            let allEntities: EntityRecord[] = [];
+            let allOutbox: OutboxOperation[] = [];
+            let allCursors: Array<Record<string, unknown>> = [];
+
+            const run = (): void => {
+                try {
+                    const now = Date.now();
+                    const typeOrder = new Map(
+                        claimableEntityTypes.map((type, index) => [type, index]),
+                    );
+                    const accountKeys = new Set(
+                        allEntities
+                            .filter((record) => record.ownerId === accountOwnerId)
+                            .map((record) =>
+                                entityKey(accountOwnerId, record.entityType, record.id),
+                            ),
+                    );
+                    const claimable = allEntities
+                        .filter((record) =>
+                            record.ownerId === guestOwnerId
+                            && !record.deletedLocally
+                            && typeOrder.has(record.entityType),
+                        )
+                        .sort((left, right) =>
+                            (typeOrder.get(left.entityType) ?? 0)
+                                - (typeOrder.get(right.entityType) ?? 0)
+                            || compareStrings(fieldCreatedAt(left), fieldCreatedAt(right))
+                            || compareStrings(left.id, right.id),
+                        );
+
+                    let claimed = 0;
+                    for (const record of claimable) {
+                        const key = entityKey(accountOwnerId, record.entityType, record.id);
+                        if (accountKeys.has(key)) continue;
+
+                        entityStore.put({
+                            key,
+                            ownerId: accountOwnerId,
+                            entityType: record.entityType,
+                            id: record.id,
+                            serverRevision: null,
+                            deletedLocally: false,
+                            fields: cloneFields(record.fields),
+                        });
+                        outboxStore.put({
+                            key: operationKey(
+                                accountOwnerId,
+                                record.entityType,
+                                record.id,
+                                'create',
+                            ),
+                            ownerId: accountOwnerId,
+                            entityType: record.entityType,
+                            entityId: record.id,
+                            kind: 'create',
+                            field: null,
+                            value: null,
+                            version: 1,
+                            operationId: crypto.randomUUID(),
+                            submitted: false,
+                            createFields: cloneFields(record.fields),
+                            failed: false,
+                            createdAt: now,
+                        });
+                        claimed++;
+                    }
+
+                    for (const record of allEntities) {
+                        if (recordOwnerId(record) === guestOwnerId) entityStore.delete(record.key);
+                    }
+                    for (const operation of allOutbox) {
+                        if (recordOwnerId(operation) === guestOwnerId) outboxStore.delete(operation.key);
+                    }
+                    for (const cursor of allCursors) {
+                        if (typeof cursor['key'] !== 'string') continue;
+                        if (recordOwnerId(cursor) === guestOwnerId) cursorStore.delete(cursor['key']);
+                    }
+                    outcome = { claimed };
+                } catch (error) {
+                    fail(error);
+                    try {
+                        transaction.abort();
+                    } catch {
+                        // The transaction is already aborted.
+                    }
+                }
+            };
+
+            const entityRequest = entityStore.getAll();
+            entityRequest.onsuccess = () => {
+                allEntities = entityRequest.result as EntityRecord[];
+                if (--pendingReads === 0) run();
+            };
+            const outboxRequest = outboxStore.getAll();
+            outboxRequest.onsuccess = () => {
+                allOutbox = outboxRequest.result as OutboxOperation[];
+                if (--pendingReads === 0) run();
+            };
+            const cursorRequest = cursorStore.getAll();
+            cursorRequest.onsuccess = () => {
+                allCursors = cursorRequest.result as Array<Record<string, unknown>>;
                 if (--pendingReads === 0) run();
             };
         });

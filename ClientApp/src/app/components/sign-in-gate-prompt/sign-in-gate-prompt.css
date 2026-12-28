@@ -1,0 +1,91 @@
+:host {
+    display: block;
+}
+
+.sign-in-gate-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(34, 30, 23, 0.48);
+}
+
+.sign-in-gate {
+    display: grid;
+    gap: 14px;
+    box-sizing: border-box;
+    width: min(420px, 100%);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 22px;
+    background: var(--surface);
+    box-shadow: var(--surface-shadow);
+}
+
+.sign-in-gate-title {
+    margin: 0;
+    color: var(--text);
+    font-size: 1.25rem;
+    font-weight: 800;
+    letter-spacing: -.02em;
+}
+
+.sign-in-gate-copy {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: .92rem;
+    line-height: 1.5;
+}
+
+.sign-in-gate-google {
+    min-height: 44px;
+    border: 0;
+    border-radius: 12px;
+    padding: 0 14px;
+    background: var(--ink);
+    color: var(--text-on-action);
+    font-size: .9rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.sign-in-gate-google:hover:not(:disabled) {
+    background: var(--ink-hover);
+}
+
+.sign-in-gate-google:disabled {
+    cursor: wait;
+    opacity: .65;
+}
+
+.sign-in-gate-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: .85rem;
+    line-height: 1.45;
+}
+
+.sign-in-gate-cancel {
+    min-height: 42px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 0 14px;
+    background: transparent;
+    color: var(--text);
+    font-size: .9rem;
+    font-weight: 650;
+    cursor: pointer;
+}
+
+.sign-in-gate-cancel:hover:not(:disabled) {
+    background: var(--surface-raised);
+}
+
+.sign-in-gate-cancel:disabled {
+    cursor: wait;
+    opacity: .65;
+}

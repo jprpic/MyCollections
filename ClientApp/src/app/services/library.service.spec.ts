@@ -1,10 +1,13 @@
 import 'fake-indexeddb/auto';
 
+import { signal, WritableSignal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { User } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Collection, Column, ColumnCreateDataType, CreateCollectionResult } from '../models/library.model';
 import { cellValueId } from '../utils/cell-id.utils';
+import { AuthService } from './auth.service';
 import { LibraryService } from './library.service';
 import { GUEST_OWNER_ID } from './owner-scope.service';
 import { EntityRecord, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
@@ -31,19 +34,31 @@ async function putRaw<T>(databaseName: string, storeName: string, record: T): Pr
     }
 }
 
-function configureLibrary(): {
+function configureLibrary(options?: {
+    initialized?: boolean;
+    user?: User | null;
+}): {
     databaseName: string;
     repository: SyncRepository;
     library: LibraryService;
+    auth: { initialized: WritableSignal<boolean>; user: WritableSignal<User | null> };
 } {
     const databaseName = `mycollections-library-test-${crypto.randomUUID()}`;
+    const auth = {
+        initialized: signal(options?.initialized ?? true),
+        user: signal<User | null>(options?.user ?? null),
+    };
     TestBed.configureTestingModule({
-        providers: [{ provide: SYNC_DATABASE_NAME, useValue: databaseName }],
+        providers: [
+            { provide: SYNC_DATABASE_NAME, useValue: databaseName },
+            { provide: AuthService, useValue: auth },
+        ],
     });
     return {
         databaseName,
         repository: TestBed.inject(SyncRepository),
         library: TestBed.inject(LibraryService),
+        auth,
     };
 }
 
@@ -2653,5 +2668,100 @@ describe('LibraryService bundles', () => {
         expect(summaries.find((summary) => summary.bundle.id === bundle.bundle.id)?.memberCount)
             .toBe(1);
         expect(await repository.getLive(GUEST_OWNER_ID, 'bundle', bundle.bundle.id)).not.toBeNull();
+    });
+});
+
+describe('LibraryService owner scopes', () => {
+    function makeUser(id: string): User {
+        return {
+            id,
+            app_metadata: {},
+            user_metadata: {},
+            aud: 'authenticated',
+            created_at: '2026-12-28T00:00:00.000Z',
+            email: `${id}@mycollections.test`,
+        };
+    }
+
+    function collectionEntity(ownerId: string, id: string, name: string) {
+        return {
+            entityType: 'collection' as const,
+            id,
+            fields: {
+                name,
+                description: null,
+                visibility: 'private',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt: '2026-12-28T10:00:00.000Z',
+            },
+        };
+    }
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        TestBed.resetTestingModule();
+    });
+
+    it('resolves the owner scope before reads and writes so claimed guest data lands in the account', async () => {
+        const { repository, library } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await repository.create(GUEST_OWNER_ID, [
+            collectionEntity(GUEST_OWNER_ID, 'guest-collection', 'Guest Vinyls'),
+        ]);
+
+        const collections = await library.listCollections();
+        expect(collections.map((collection) => collection.name)).toEqual(['Guest Vinyls']);
+        expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toEqual([]);
+        expect((await repository.readLive('account-a', 'collection')).map((record) => record.id))
+            .toEqual(['guest-collection']);
+
+        const created = await library.createCollection({ name: 'Account Books' });
+        expect(created.status).toBe('created');
+        if (created.status !== 'created') return;
+        const stored = await repository.readLive('account-a', 'collection');
+        expect(stored.map((record) => record.id).sort()).toEqual(
+            [created.collection.id, 'guest-collection'].sort(),
+        );
+        expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toEqual([]);
+    });
+
+    it('keeps account data invisible to the guest and isolates different accounts on sign-in and sign-out', async () => {
+        const { repository, library, auth } = configureLibrary({
+            initialized: true,
+            user: null,
+        });
+        await library.createCollection({ name: 'Guest Books' });
+        await repository.create('account-a', [
+            collectionEntity('account-a', 'collection-a', 'Account A Vinyls'),
+        ]);
+        await repository.create('account-b', [
+            collectionEntity('account-b', 'collection-b', 'Account B Vinyls'),
+        ]);
+
+        expect((await library.listCollections()).map((collection) => collection.name))
+            .toEqual(['Guest Books']);
+
+        auth.user.set(makeUser('account-a'));
+        expect((await library.listCollections()).map((collection) => collection.name).sort())
+            .toEqual(['Account A Vinyls', 'Guest Books']);
+        expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toEqual([]);
+
+        auth.user.set(null);
+        expect(await library.listCollections()).toEqual([]);
+
+        auth.user.set(makeUser('account-b'));
+        expect((await library.listCollections()).map((collection) => collection.name))
+            .toEqual(['Account B Vinyls']);
+        const accountARecords = await repository.readLive('account-a', 'collection');
+        expect(accountARecords).toHaveLength(2);
+        expect(accountARecords.map((record) => record.id)).toContain('collection-a');
+        expect(accountARecords.map((record) => record.id)).not.toContain('collection-b');
     });
 });

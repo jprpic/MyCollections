@@ -1,0 +1,39 @@
+@if (gate.request(); as request) {
+    <div class="sign-in-gate-backdrop">
+        <section
+            class="sign-in-gate"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sign-in-gate-title"
+        >
+            <h2 id="sign-in-gate-title" class="sign-in-gate-title">Sign in required</h2>
+            <p class="sign-in-gate-copy">Sign in to {{ request.action }}.</p>
+
+            @if (localPasswordSignInEnabled) {
+                <app-local-sign-in submitLabel="Sign in" (signedIn)="onSignedIn()"></app-local-sign-in>
+            } @else {
+                <button
+                    class="sign-in-gate-google"
+                    type="button"
+                    [disabled]="busy()"
+                    (click)="onGoogleSignIn()"
+                >
+                    {{ busy() ? 'Redirecting…' : 'Sign in with Google' }}
+                </button>
+            }
+
+            @if (errorMessage(); as message) {
+                <p class="sign-in-gate-error" role="alert">{{ message }}</p>
+            }
+
+            <button
+                class="sign-in-gate-cancel"
+                type="button"
+                [disabled]="busy()"
+                (click)="cancel()"
+            >
+                Cancel
+            </button>
+        </section>
+    </div>
+}

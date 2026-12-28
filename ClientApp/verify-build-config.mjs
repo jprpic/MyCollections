@@ -8,6 +8,11 @@ import { fileURLToPath } from 'node:url';
 const clientRoot = dirname(fileURLToPath(import.meta.url));
 const cliPath = resolve(clientRoot, 'node_modules/@angular/cli/bin/ng.js');
 const outputRoot = mkdtempSync(join(tmpdir(), 'mycollections-build-config-'));
+const localUrl = 'http://127.0.0.1:54321';
+const localKey = 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH';
+const productionUrl = 'https://placeholder.supabase.co';
+const productionKey = 'sb_publishable_placeholder';
+const localSignInCopy = 'local test account instead of Google';
 
 function collectBrowserAssets(directory) {
     return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -148,7 +153,7 @@ function containsServiceRoleJwt(bundle) {
     });
 }
 
-function verifyBuild(configuration) {
+function verifyBuild(configuration, expectedValues, excludedValues) {
     const outputPath = join(outputRoot, configuration);
     const result = spawnSync(process.execPath, [
         cliPath,
@@ -165,6 +170,12 @@ function verifyBuild(configuration) {
     const assets = collectBrowserAssets(outputPath);
     assert.ok(assets.length > 0, `Angular ${configuration} build emitted no browser assets`);
     const bundle = assets.map((asset) => readFileSync(asset, 'utf8')).join('\n');
+    for (const value of expectedValues) {
+        assert.ok(bundle.includes(value), `${configuration} bundle is missing ${value}`);
+    }
+    for (const value of excludedValues) {
+        assert.ok(!bundle.includes(value), `${configuration} bundle unexpectedly includes ${value}`);
+    }
     const containsSecretKey = /sb_secret_[A-Za-z0-9_-]+/.test(bundle);
     assert.ok(!containsSecretKey && !containsServiceRoleJwt(bundle), `${configuration} bundle contains an administrative Supabase credential`);
 
@@ -174,12 +185,20 @@ function verifyBuild(configuration) {
     } else {
         verifyDevelopmentHasNoServiceWorker(outputPath);
     }
-    console.log(`Verified ${configuration} browser assets.`);
+    console.log(`Verified ${configuration} browser assets and auth configuration.`);
 }
 
 try {
-    verifyBuild('development');
-    verifyBuild('production');
+    verifyBuild(
+        'development',
+        [localUrl, localKey, 'current-password', localSignInCopy],
+        [productionUrl, productionKey],
+    );
+    verifyBuild(
+        'production',
+        [productionUrl, productionKey, 'Continue with Google'],
+        [localUrl, localKey, 'current-password', localSignInCopy],
+    );
 } finally {
     rmSync(outputRoot, { recursive: true, force: true });
 }

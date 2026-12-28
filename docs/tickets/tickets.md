@@ -146,18 +146,20 @@ Design: [Print view: collection and bundle export](./print-view-collection-and-b
 
 ## Sign-in, owner scopes, and the guest claim
 
+Design: [Sign-in, owner scopes, and the guest claim](./sign-in-owner-scopes-and-the-guest-claim-implementation-design.md)
+
 **Why:** Accounts are optional until they aren't: a guest must never be blocked, and signing in must never lose what they built.
 
 **What to build:** The local Supabase environment and auth reused from OurLife: email/password sign-in in the local development build, a Google sign-in placeholder in production, and a bounded session restore that falls back to a usable guest scope instead of a dead splash. Signing in creates a profile server-side with a display name copied from the identity's given name, or a generated name for password accounts. The owner scope switches to the account on sign-in: the account's local data stays under its own scope and is invisible to the guest and to other accounts on the device; signing out returns to the guest scope. On first sign-in every guest-scope entity is claimed into the account scope and enqueued as creates in dependency order (bundles, collections, columns, entries, cell values), merging with whatever the account already has, with the guest scope cleared afterwards. A single sign-in gate service exposes `ensureSignedIn()` for any account-requiring action: as a guest it raises one prompt naming the action, with Sign in and Cancel; Cancel leaves the user exactly where they were, and after a successful sign-in the gated action continues (for the local password form in place, for Google OAuth by carrying the target in the return URL).
 
 **Blocked by:** Enum columns and the values editor; Bundles and tabs
 
-- [ ] Local password sign-in works in the development build; production shows Google sign-in with placeholder configuration; session restore is bounded and a failed restore leaves the app usable in the guest scope.
-- [ ] First sign-in creates the profile with a display name from the given name (or a generated name for local accounts).
-- [ ] Account data lives under its own owner scope, stays invisible to the guest and other accounts, and returns when the same account signs back in; sign-out returns to the guest scope.
-- [ ] The guest claim moves all guest bundles, collections, columns, entries, and cell values into the account scope as ordered creates with nothing lost, then clears the guest scope.
-- [ ] The sign-in gate prompt names the requested action, offers Sign in and Cancel, closing it with Cancel keeps the user's position and state, and signing in continues the gated action.
-- [ ] Specs cover scope switching, sign-out isolation, the guest claim ordering, and the gate prompt (cancel and continue).
+- [x] Local password sign-in works in the development build; production shows Google sign-in with placeholder configuration; session restore is bounded and a failed restore leaves the app usable in the guest scope.
+- [x] First sign-in creates the profile with a display name from the given name (or a generated name for local accounts).
+- [x] Account data lives under its own owner scope, stays invisible to the guest and other accounts, and returns when the same account signs back in; sign-out returns to the guest scope.
+- [x] The guest claim moves all guest bundles, collections, columns, entries, and cell values into the account scope as ordered creates with nothing lost, then clears the guest scope.
+- [x] The sign-in gate prompt names the requested action, offers Sign in and Cancel, closing it with Cancel keeps the user's position and state, and signing in continues the gated action.
+- [x] Specs cover scope switching, sign-out isolation, the guest claim ordering, and the gate prompt (cancel and continue).
 
 ## Sync new entities to Supabase
 

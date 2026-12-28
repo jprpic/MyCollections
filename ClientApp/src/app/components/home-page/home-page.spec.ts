@@ -1,5 +1,5 @@
 import '@angular/compiler';
-import { Component } from '@angular/core';
+import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ import {
     CreateCollectionResult,
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { HomePageComponent } from './home-page';
 
 @Component({
@@ -37,6 +38,7 @@ describe('HomePageComponent', () => {
         createCollection: ReturnType<typeof vi.fn<(input: CreateCollectionInput) => Promise<CreateCollectionResult>>>;
         createBundle: ReturnType<typeof vi.fn<(input: CreateBundleInput) => Promise<CreateBundleResult>>>;
     };
+    let ownerId: WritableSignal<string>;
 
     const newerCollection: Collection = {
         id: 'collection-2',
@@ -79,6 +81,7 @@ describe('HomePageComponent', () => {
             createCollection: vi.fn(async () => ({ status: 'invalid-name' })),
             createBundle: vi.fn(async () => ({ status: 'invalid-name' })),
         };
+        ownerId = signal('guest');
         await TestBed.configureTestingModule({
             imports: [HomePageComponent],
             providers: [
@@ -88,6 +91,7 @@ describe('HomePageComponent', () => {
                     { path: 'bundles/:bundleId', component: TestBundleRouteComponent },
                 ]),
                 { provide: LibraryService, useValue: library },
+                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
             ],
         }).compileComponents();
     });
@@ -492,5 +496,26 @@ describe('HomePageComponent', () => {
             '/collections/collection-2',
             '/collections/collection-1',
         ]);
+    });
+
+    it('reloads the home list when the active owner scope changes', async () => {
+        library.listStandaloneCollections
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([newerCollection]);
+        library.listBundles.mockResolvedValue([]);
+        const { fixture, host } = await renderHome();
+
+        expect(host.querySelector('.home-empty')).not.toBeNull();
+        expect(host.querySelector('.collection-card')).toBeNull();
+
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await vi.waitFor(() => {
+            expect(host.querySelector('.collection-card')).not.toBeNull();
+        });
+        fixture.detectChanges();
+
+        expect(library.listStandaloneCollections).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('.collection-card-name')?.textContent).toContain('Vinyls');
     });
 });

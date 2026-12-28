@@ -71,7 +71,7 @@ The public route to a public collection, bundle, or profile, opened by signed-in
 _Avoid_: Public URL, invitation
 
 **Profile**:
-A user's public card: display name, public collections, and public bundles, visible to anyone signed in.
+A user's public card: display name, public collections, and public bundles, visible to anyone signed in. A profile is created at first sign-in, with a display name copied from the account's given name or a generated name when the account has none.
 _Avoid_: Account page, user page
 
 **Guest**:
@@ -89,6 +89,10 @@ _Avoid_: Hidden, unavailable
 **Owner scope**:
 The data space a screen reads and writes: the guest scope or the signed-in account's scope. Signing out returns to the guest scope; an account's local data is never visible to the guest or to another account on the same device.
 _Avoid_: Tenant, workspace, data partition
+
+**Sign-in gate**:
+The single prompt raised when a guest tries something that needs an account, naming that action and offering Sign in and Cancel. Cancelling leaves the guest exactly where they were; signing in continues the action.
+_Avoid_: Login wall, auth modal, sign-up nag
 
 ## Offline Synchronization
 

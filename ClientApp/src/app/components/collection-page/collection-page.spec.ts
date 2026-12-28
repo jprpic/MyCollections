@@ -17,6 +17,7 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { BundlePageComponent } from '../bundle-page/bundle-page';
 import { PrintViewComponent } from '../print-view/print-view';
 import { CollectionPageComponent } from './collection-page';
@@ -107,6 +108,7 @@ describe('CollectionPageComponent', () => {
         addCollectionToBundle: ReturnType<typeof vi.fn>;
     };
     let isWide: WritableSignal<boolean>;
+    let ownerId: WritableSignal<string>;
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -133,6 +135,7 @@ describe('CollectionPageComponent', () => {
             addCollectionToBundle: vi.fn(async () => ({ status: 'bundle-not-found' })),
         };
         isWide = signal(false);
+        ownerId = signal('guest');
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
@@ -161,6 +164,7 @@ describe('CollectionPageComponent', () => {
                 ]),
                 { provide: LibraryService, useValue: library },
                 { provide: LayoutService, useValue: { isWide } },
+                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
             ],
         }).compileComponents();
     });
@@ -1040,6 +1044,58 @@ describe('CollectionPageComponent', () => {
         expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
         expect(filterInput(host, 'Name').value).toBe('');
         expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+    });
+
+    it('resets sort and filters and reloads entries when the active owner scope changes', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta' }),
+            entryRow('entry-2', { 'column-1': 'Alpha' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'b');
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('descending');
+
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(library.listEntries).toHaveBeenCalledTimes(2);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(filterInput(host, 'Name').value).toBe('');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
+    });
+
+    it('closes an open row form and definition modal when the active owner scope changes', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+
+        ownerId.set('account-b');
+        fixture.detectChanges();
+        await settle(fixture);
+        expect(host.querySelector('app-row-form')).toBeNull();
     });
 
     it('renders sorted and filtered entries as phone cards and shows chips and filtered-empty across layouts', async () => {

@@ -145,7 +145,7 @@ export class LibraryService {
     private readonly repository = inject(SyncRepository);
 
     async listCollections(): Promise<Collection[]> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const records = await this.repository.readLive(ownerId, 'collection');
         return records
             .map(mapCollection)
@@ -155,7 +155,7 @@ export class LibraryService {
     }
 
     async getCollection(collectionId: string): Promise<CollectionDetails | null> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const collectionRecord = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!collectionRecord) return null;
 
@@ -172,7 +172,7 @@ export class LibraryService {
     }
 
     async listBundles(): Promise<BundleSummary[]> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const [bundleRecords, collectionRecords] = await Promise.all([
             this.repository.readLive(ownerId, 'bundle'),
             this.repository.readLive(ownerId, 'collection'),
@@ -198,7 +198,7 @@ export class LibraryService {
     }
 
     async getBundle(bundleId: string): Promise<BundleDetails | null> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
         if (!bundleRecord) return null;
 
@@ -212,7 +212,7 @@ export class LibraryService {
     }
 
     async createBundle(input: CreateBundleInput): Promise<CreateBundleResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
 
@@ -234,7 +234,7 @@ export class LibraryService {
     }
 
     async updateBundle(bundleId: string, input: UpdateBundleInput): Promise<UpdateBundleResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
 
@@ -271,7 +271,7 @@ export class LibraryService {
     }
 
     async deleteBundle(bundleId: string): Promise<DeleteBundleResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
         if (!bundleRecord) return { status: 'not-found' };
 
@@ -308,7 +308,7 @@ export class LibraryService {
         bundleId: string,
         collectionId: string,
     ): Promise<AddCollectionToBundleResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
         if (!bundleRecord) return { status: 'bundle-not-found' };
 
@@ -354,7 +354,7 @@ export class LibraryService {
         bundleId: string,
         collectionId: string,
     ): Promise<RemoveCollectionFromBundleResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
         if (!bundleRecord) return { status: 'bundle-not-found' };
 
@@ -391,7 +391,7 @@ export class LibraryService {
     }
 
     async createCollection(input: CreateCollectionInput): Promise<CreateCollectionResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
 
@@ -459,7 +459,7 @@ export class LibraryService {
     }
 
     async listEntries(collectionId: string): Promise<EntryRow[]> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const collectionRecord = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!collectionRecord) return [];
 
@@ -498,7 +498,7 @@ export class LibraryService {
     }
 
     async createEntry(collectionId: string, values: CellValues): Promise<CreateEntryResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const collectionRecord = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!collectionRecord) return { status: 'collection-not-found' };
 
@@ -530,7 +530,7 @@ export class LibraryService {
     }
 
     async updateEntry(entryId: string, values: CellValues): Promise<UpdateEntryResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const entryRecord = await this.repository.getLive(ownerId, 'entry', entryId);
         if (!entryRecord) return { status: 'not-found' };
 
@@ -594,7 +594,7 @@ export class LibraryService {
     }
 
     async deleteEntry(entryId: string): Promise<DeleteEntryResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const entryRecord = await this.repository.getLive(ownerId, 'entry', entryId);
         if (!entryRecord) return { status: 'not-found' };
 
@@ -613,7 +613,7 @@ export class LibraryService {
         collectionId: string,
         input: UpdateCollectionInput,
     ): Promise<UpdateCollectionResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
 
@@ -650,7 +650,7 @@ export class LibraryService {
     }
 
     async deleteCollection(collectionId: string): Promise<DeleteCollectionResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const record = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!record) return { status: 'not-found' };
 
@@ -687,7 +687,7 @@ export class LibraryService {
         collectionId: string,
         input: CreateColumnInput,
     ): Promise<CreateColumnResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const collectionRecord = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!collectionRecord) return { status: 'collection-not-found' };
 
@@ -734,7 +734,7 @@ export class LibraryService {
     }
 
     async updateColumn(columnId: string, input: UpdateColumnInput): Promise<UpdateColumnResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const record = await this.repository.getLive(ownerId, 'column', columnId);
         if (!record) return { status: 'not-found' };
 
@@ -799,7 +799,7 @@ export class LibraryService {
     }
 
     async deleteColumn(columnId: string): Promise<DeleteColumnResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const record = await this.repository.getLive(ownerId, 'column', columnId);
         if (!record) return { status: 'not-found' };
 
@@ -823,7 +823,7 @@ export class LibraryService {
         columnId: string,
         direction: 'up' | 'down',
     ): Promise<ReorderColumnResult> {
-        const ownerId = this.ownerScope.activeOwnerId();
+        const ownerId = await this.ownerScope.resolveOwnerId();
         const record = await this.repository.getLive(ownerId, 'column', columnId);
         if (!record) return { status: 'not-found' };
 

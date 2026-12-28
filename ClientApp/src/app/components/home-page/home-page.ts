@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 
 import {
@@ -9,6 +9,7 @@ import {
     HomeItem,
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { memberCountLabel, mergeHomeItems } from '../../utils/bundle.utils';
 import { CreateBundleFormComponent } from '../create-bundle-form/create-bundle-form';
 import { CreateCollectionFormComponent } from '../create-collection-form/create-collection-form';
@@ -20,8 +21,9 @@ import { CreateCollectionFormComponent } from '../create-collection-form/create-
     templateUrl: './home-page.html',
     styleUrl: './home-page.css',
 })
-export class HomePageComponent implements OnInit {
+export class HomePageComponent {
     private readonly library = inject(LibraryService);
+    private readonly ownerScope = inject(OwnerScopeService);
     private readonly router = inject(Router);
     protected readonly items = signal<HomeItem[]>([]);
     protected readonly loaded = signal(false);
@@ -31,23 +33,32 @@ export class HomePageComponent implements OnInit {
     protected readonly creating = signal(false);
     protected readonly createError = signal('');
     protected readonly memberCountLabel = memberCountLabel;
+    private loadGeneration = 0;
 
-    ngOnInit(): void {
-        void this.loadHome();
+    constructor() {
+        effect(() => {
+            this.ownerScope.activeOwnerId();
+            untracked(() => {
+                void this.loadHome();
+            });
+        });
     }
 
     protected async loadHome(): Promise<void> {
+        const generation = ++this.loadGeneration;
         try {
             const [collections, bundles] = await Promise.all([
                 this.library.listStandaloneCollections(),
                 this.library.listBundles(),
             ]);
+            if (generation !== this.loadGeneration) return;
             this.items.set(mergeHomeItems(collections, bundles));
             this.loadError.set('');
         } catch {
+            if (generation !== this.loadGeneration) return;
             this.loadError.set('Could not load your collections.');
         } finally {
-            this.loaded.set(true);
+            if (generation === this.loadGeneration) this.loaded.set(true);
         }
     }
 

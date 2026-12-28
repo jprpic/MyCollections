@@ -1,9 +1,10 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { BundleDetails } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { BundleSettingsComponent } from '../bundle-settings/bundle-settings';
 import { CollectionViewComponent } from '../collection-view/collection-view';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
@@ -22,6 +23,7 @@ import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 })
 export class BundlePageComponent {
     private readonly library = inject(LibraryService);
+    private readonly ownerScope = inject(OwnerScopeService);
     private readonly route = inject(ActivatedRoute);
     private readonly router = inject(Router);
     private readonly destroyRef = inject(DestroyRef);
@@ -32,8 +34,10 @@ export class BundlePageComponent {
     protected readonly settingsOpen = signal(false);
     private loadGeneration = 0;
     private currentBundleId = '';
+    private lastOwnerId: string;
 
     constructor() {
+        this.lastOwnerId = this.ownerScope.activeOwnerId();
         this.route.paramMap
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((params) => {
@@ -41,6 +45,18 @@ export class BundlePageComponent {
                 const requested = params.get('collectionId');
                 void this.loadBundle(bundleId, requested);
             });
+
+        effect(() => {
+            const ownerId = this.ownerScope.activeOwnerId();
+            untracked(() => {
+                if (ownerId === this.lastOwnerId) return;
+                this.lastOwnerId = ownerId;
+                const bundleId = this.route.snapshot.paramMap.get('bundleId') ?? '';
+                if (!bundleId) return;
+                const requested = this.route.snapshot.paramMap.get('collectionId');
+                void this.loadBundle(bundleId, requested);
+            });
+        });
     }
 
     protected tabRoute(bundleId: string, memberId: string, first: boolean): string[] {

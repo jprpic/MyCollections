@@ -492,4 +492,291 @@ describe('SyncRepository', () => {
     it('uses a dedicated test database token so suites do not share storage', () => {
         expect(SYNC_DATABASE_NAME).toBeDefined();
     });
+
+    it('claims live guest entities in dependency order as creates and clears the guest scope', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        const guestFields = {
+            collectionId: 'collection-a',
+            label: 'Condition',
+            dataType: 'enum',
+            position: 1,
+            enumValues: [{ id: 'm', label: 'M' }],
+            createdAt: '2026-12-27T10:00:00.000Z',
+        };
+
+        await repository.create('guest', [
+            {
+                entityType: 'bundle',
+                id: 'bundle-1',
+                fields: { name: 'Records', createdAt: '2026-12-27T10:00:00.000Z' },
+            },
+            {
+                entityType: 'collection',
+                id: 'collection-b',
+                fields: { name: 'Wishlist', createdAt: '2026-12-27T10:01:00.000Z' },
+            },
+            {
+                entityType: 'collection',
+                id: 'collection-a',
+                fields: { name: 'Vinyls', createdAt: '2026-12-27T10:00:00.000Z' },
+            },
+            {
+                entityType: 'collection',
+                id: 'collection-existing',
+                fields: { name: 'Guest collision', createdAt: '2026-12-27T10:09:00.000Z' },
+            },
+            {
+                entityType: 'collection',
+                id: 'collection-tomb-acct',
+                fields: { name: 'Account tombstone collision', createdAt: '2026-12-27T10:08:00.000Z' },
+            },
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: guestFields,
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-b',
+                fields: { collectionId: 'collection-a', createdAt: '2026-12-27T10:02:00.000Z' },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-a',
+                fields: { collectionId: 'collection-a', createdAt: '2026-12-27T10:01:00.000Z' },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-1',
+                fields: {
+                    collectionId: 'collection-a',
+                    entryId: 'entry-a',
+                    columnId: 'column-1',
+                    value: 'm',
+                },
+            },
+            {
+                entityType: 'profile',
+                id: 'profile-guest',
+                fields: { displayName: 'Guest' },
+            },
+        ]);
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify(['guest', 'collection', 'collection-deleted']),
+            ownerId: 'guest',
+            entityType: 'collection',
+            id: 'collection-deleted',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted guest collection' },
+        });
+        await putRaw(databaseName, 'cursors', {
+            key: 'guest-cursor',
+            ownerId: 'guest',
+            entityType: 'collection',
+            revision: 5,
+        });
+
+        await repository.create('account-1', [{
+            entityType: 'collection',
+            id: 'collection-existing',
+            fields: { name: 'Existing account collection', createdAt: '2026-12-27T09:00:00.000Z' },
+        }]);
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify(['account-1', 'collection', 'collection-tomb-acct']),
+            ownerId: 'account-1',
+            entityType: 'collection',
+            id: 'collection-tomb-acct',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Account tombstone' },
+        });
+        await putRaw(databaseName, 'cursors', {
+            key: 'account-cursor',
+            ownerId: 'account-1',
+            entityType: 'collection',
+            revision: 2,
+        });
+        const existingOperation = (await repository.listOutbox('account-1'))[0];
+        const guestOperationIds = new Set(
+            (await repository.listOutbox('guest')).map((operation) => operation.operationId),
+        );
+
+        const putCalls: Array<Record<string, unknown>> = [];
+        const originalPut = IDBObjectStore.prototype.put;
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            putCalls.push(value as Record<string, unknown>);
+            return key === undefined
+                ? originalPut.call(this, value as never)
+                : originalPut.call(this, value as never, key);
+        });
+        let result;
+        try {
+            result = await repository.claimScope('guest', 'account-1');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        expect(result).toEqual({ claimed: 7 });
+        const claimedCreateCalls = putCalls.filter((call) =>
+            call['ownerId'] === 'account-1' && call['kind'] === 'create',
+        );
+        expect(claimedCreateCalls.map((call) => call['entityType'])).toEqual([
+            'bundle',
+            'collection',
+            'collection',
+            'column',
+            'entry',
+            'entry',
+            'entry_value',
+        ]);
+        expect(claimedCreateCalls.map((call) => call['entityId'])).toEqual([
+            'bundle-1',
+            'collection-a',
+            'collection-b',
+            'column-1',
+            'entry-a',
+            'entry-b',
+            'cell-1',
+        ]);
+        const claimedOperationIds = claimedCreateCalls
+            .map((call) => call['operationId'])
+            .filter((id): id is string => typeof id === 'string');
+        expect(new Set(claimedOperationIds).size).toBe(7);
+        expect(claimedOperationIds.every((id) => !guestOperationIds.has(id))).toBe(true);
+        expect(claimedOperationIds).not.toContain(existingOperation.operationId);
+        expect(claimedCreateCalls.every((call) =>
+            call['version'] === 1
+            && call['submitted'] === false
+            && call['failed'] === false
+            && call['field'] === null
+            && typeof call['createdAt'] === 'number',
+        )).toBe(true);
+
+        const claimedBundle = await repository.getLive('account-1', 'bundle', 'bundle-1');
+        expect(claimedBundle).toMatchObject({
+            ownerId: 'account-1',
+            serverRevision: null,
+            deletedLocally: false,
+            fields: { name: 'Records', createdAt: '2026-12-27T10:00:00.000Z' },
+        });
+        expect((await repository.getLive('account-1', 'column', 'column-1'))?.fields)
+            .toEqual(guestFields);
+        const bundleOperation = claimedCreateCalls.find((call) => call['entityId'] === 'bundle-1')!;
+        expect(bundleOperation['createFields']).toEqual(claimedBundle?.fields);
+
+        expect(await repository.getLive('account-1', 'collection', 'collection-existing'))
+            .toMatchObject({ fields: { name: 'Existing account collection' } });
+        const accountOutbox = await repository.listOutbox('account-1');
+        expect(accountOutbox.find((operation) => operation.entityId === 'collection-existing'))
+            .toEqual(existingOperation);
+        expect(accountOutbox).toHaveLength(8);
+        expect(await repository.getLive('account-1', 'collection', 'collection-tomb-acct')).toBeNull();
+        expect(await getRaw<EntityRecord>(
+            databaseName,
+            'entities',
+            JSON.stringify(['account-1', 'collection', 'collection-tomb-acct']),
+        )).toMatchObject({ deletedLocally: true, fields: { name: 'Account tombstone' } });
+
+        expect(await repository.readLive('guest', 'collection')).toEqual([]);
+        expect(await repository.readLive('guest', 'column')).toEqual([]);
+        expect(await repository.readLive('guest', 'entry')).toEqual([]);
+        expect(await repository.readLive('guest', 'entry_value')).toEqual([]);
+        expect(await repository.readLive('guest', 'profile')).toEqual([]);
+        expect(await repository.listOutbox('guest')).toEqual([]);
+        expect(await getRaw(
+            databaseName,
+            'entities',
+            JSON.stringify(['guest', 'collection', 'collection-deleted']),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName,
+            'entities',
+            JSON.stringify(['guest', 'profile', 'profile-guest']),
+        )).toBeUndefined();
+        expect(await getRaw(databaseName, 'cursors', 'guest-cursor')).toBeUndefined();
+        expect(await getRaw(databaseName, 'cursors', 'account-cursor')).toEqual({
+            key: 'account-cursor',
+            ownerId: 'account-1',
+            entityType: 'collection',
+            revision: 2,
+        });
+        expect(await repository.readLive('account-1', 'profile')).toEqual([]);
+    });
+
+    it('claims nothing from an empty guest scope', async () => {
+        const repository = createRepository();
+
+        expect(await repository.claimScope('guest', 'account-1')).toEqual({ claimed: 0 });
+        expect(await repository.listOutbox('account-1')).toEqual([]);
+        expect(await repository.readLive('account-1', 'collection')).toEqual([]);
+        expect(await repository.listOutbox('guest')).toEqual([]);
+    });
+
+    it('leaves guest data intact and account data unchanged when the claim transaction aborts', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            {
+                entityType: 'collection',
+                id: 'collection-1',
+                fields: { name: 'Vinyls', createdAt: '2026-12-27T10:00:00.000Z' },
+            },
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    label: 'Name',
+                    createdAt: '2026-12-27T10:00:00.000Z',
+                },
+            },
+        ]);
+        await putRaw(databaseName, 'cursors', {
+            key: 'guest-cursor',
+            ownerId: 'guest',
+            revision: 3,
+        });
+        const guestOutboxBefore = await repository.listOutbox('guest');
+
+        const originalPut = IDBObjectStore.prototype.put;
+        let putCount = 0;
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            putCount++;
+            if (putCount === 2) throw new Error('Simulated claim failure');
+            return key === undefined
+                ? originalPut.call(this, value as never)
+                : originalPut.call(this, value as never, key);
+        });
+        try {
+            await expect(repository.claimScope('guest', 'account-1'))
+                .rejects.toThrow('Simulated claim failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        expect(putCount).toBe(2);
+        expect(await repository.getLive('guest', 'collection', 'collection-1')).toMatchObject({
+            fields: { name: 'Vinyls' },
+        });
+        expect(await repository.getLive('guest', 'column', 'column-1')).not.toBeNull();
+        expect(await repository.listOutbox('guest')).toEqual(guestOutboxBefore);
+        expect(await getRaw(databaseName, 'cursors', 'guest-cursor')).toEqual({
+            key: 'guest-cursor',
+            ownerId: 'guest',
+            revision: 3,
+        });
+        expect(await repository.readLive('account-1', 'collection')).toEqual([]);
+        expect(await repository.readLive('account-1', 'column')).toEqual([]);
+        expect(await repository.listOutbox('account-1')).toEqual([]);
+    });
 });

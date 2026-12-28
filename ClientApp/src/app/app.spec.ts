@@ -2,13 +2,16 @@ import '@angular/compiler';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
+import type { User } from '@supabase/supabase-js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './app';
 import { routes } from './app.routes';
 import { AppUpdateService } from './services/app-update.service';
+import { AuthService } from './services/auth.service';
 import { LayoutService } from './services/layout.service';
 import { LibraryService } from './services/library.service';
+import { SignInGateRequest, SignInGateService } from './services/sign-in-gate.service';
 
 describe('App', () => {
     let library: {
@@ -40,6 +43,25 @@ describe('App', () => {
                 { provide: LibraryService, useValue: library },
                 { provide: AppUpdateService, useValue: updates },
                 { provide: LayoutService, useValue: { isWide: signal(false) } },
+                {
+                    provide: AuthService,
+                    useValue: {
+                        initialized: signal(true),
+                        user: signal<User | null>(null),
+                        signInWithGoogle: vi.fn(async () => undefined),
+                        signInWithPassword: vi.fn(async () => undefined),
+                        signOut: vi.fn(async () => undefined),
+                    },
+                },
+                {
+                    provide: SignInGateService,
+                    useValue: {
+                        request: signal<SignInGateRequest | null>(null),
+                        completeSignIn: vi.fn(async () => undefined),
+                        startGoogleSignIn: vi.fn(async () => undefined),
+                        cancel: vi.fn(),
+                    },
+                },
             ],
         }).compileComponents();
     });
@@ -105,6 +127,15 @@ describe('App', () => {
         fixture.detectChanges();
 
         expect(host.querySelector('#app-menu-panel')).toBeNull();
+    });
+
+    it('renders the sign-in gate host without a gate dialog when idle', () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+
+        expect(host.querySelector('app-sign-in-gate-prompt')).not.toBeNull();
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
     });
 
     it('renders the shared not-found page for an unknown route', async () => {

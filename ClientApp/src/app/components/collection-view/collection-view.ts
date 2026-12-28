@@ -13,6 +13,7 @@ import { RouterLink } from '@angular/router';
 import { CellValues, Collection, CollectionDetails, Column, EntryRow } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { orderColumns } from '../../utils/column-editing.utils';
 import { formatCellValue } from '../../utils/entry-values.utils';
 import {
@@ -59,6 +60,7 @@ export class CollectionViewComponent {
 
     protected readonly layout = inject(LayoutService);
     private readonly library = inject(LibraryService);
+    private readonly ownerScope = inject(OwnerScopeService);
     protected readonly details = signal<CollectionDetails | null>(null);
     protected readonly entries = signal<EntryRow[]>([]);
     protected readonly notFound = signal(false);
@@ -97,6 +99,7 @@ export class CollectionViewComponent {
 
     constructor() {
         effect(() => {
+            this.ownerScope.activeOwnerId();
             const collectionId = this.collectionId();
             untracked(() => {
                 this.viewState.set(defaultViewState());

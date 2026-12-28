@@ -21,6 +21,7 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
 import { PrintViewComponent } from '../print-view/print-view';
 import { BundlePageComponent } from './bundle-page';
 
@@ -122,6 +123,7 @@ describe('BundlePageComponent', () => {
         >;
     };
     let isWide: WritableSignal<boolean>;
+    let ownerId: WritableSignal<string>;
     let currentBundle: Bundle;
     let currentMembers: Collection[];
     let detailsById: Map<string, CollectionDetails>;
@@ -209,6 +211,7 @@ describe('BundlePageComponent', () => {
                 return { status: 'added' as const, collection: added };
             }),
         };
+        ownerId = signal('guest');
         isWide = signal(false);
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
@@ -233,6 +236,7 @@ describe('BundlePageComponent', () => {
                     { path: '**', component: TestHomeRouteComponent },
                 ]),
                 { provide: LibraryService, useValue: library },
+                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
                 { provide: LayoutService, useValue: { isWide } },
             ],
         }).compileComponents();
@@ -327,6 +331,25 @@ describe('BundlePageComponent', () => {
         expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
         expect(host.querySelector('app-collection-view .back-link')).toBeNull();
         expect(router.url).toBe('/bundles/bundle-1');
+    });
+
+    it('reloads the bundle and re-resolves the active tab when the active owner scope changes', async () => {
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1/collections/collection-2');
+        expect(activeTabLabels(host)).toEqual(['Wishlist']);
+
+        currentBundle = { ...currentBundle, name: 'Records updated' };
+        currentMembers = currentMembers.filter((item) => item.id !== 'collection-2');
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+
+        // Initial load, the scope reload, and the fallback URL reload after removing the tab.
+        expect(library.getBundle).toHaveBeenCalledTimes(3);
+        expect(host.querySelector('.bundle-name')?.textContent).toContain('Records updated');
+        expect(tabLabels(host)).toEqual(['Vinyls', 'Favourites']);
+        expect(activeTabLabels(host)).toEqual(['Vinyls']);
+        expect(router.url).toBe('/bundles/bundle-1');
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
     });
 
     it('renders the bundle on the long-form route with the requested tab active and keeps it after reload', async () => {
