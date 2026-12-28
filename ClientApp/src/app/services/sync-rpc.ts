@@ -50,7 +50,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function toError(error: unknown): Error {
     if (error instanceof Error) return error;
     if (isRecord(error) && typeof error['message'] === 'string') {
-        return new Error(error['message']);
+        const wrapped = new Error(error['message']);
+        for (const key of ['code', 'details', 'hint'] as const) {
+            if (typeof error[key] === 'string') {
+                (wrapped as unknown as Record<string, unknown>)[key] = error[key];
+            }
+        }
+        return wrapped;
     }
     return new Error('Sync request failed.');
 }

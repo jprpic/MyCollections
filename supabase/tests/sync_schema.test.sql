@@ -1,6 +1,6 @@
 begin;
 
-select plan(35);
+select plan(40);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values
@@ -135,6 +135,22 @@ select has_column('public', 'sync_streams', 'minimum_valid_revision',
 
 select ok(
     (
+        select count(*) = 5
+        from pg_indexes
+        where schemaname = 'public'
+          and indexname in (
+              'bundles_owner_revision_idx',
+              'collections_owner_revision_idx',
+              'columns_owner_revision_idx',
+              'entries_owner_revision_idx',
+              'entry_values_owner_revision_idx'
+          )
+    ),
+    'every hierarchy entity table has an owner/revision index'
+);
+
+select ok(
+    (
         select bool_and(class.relrowsecurity)
         from pg_class as class
         join pg_namespace as namespace on namespace.oid = class.relnamespace
@@ -150,6 +166,52 @@ select ok(
           )
     ),
     'row level security is enabled on every sync table'
+);
+
+select throws_ok(
+    $$ insert into public.bundles (id, owner_id, name, visibility, created_at)
+       values ('21000000-0000-0000-0000-0000000000c1',
+               '20000000-0000-0000-0000-0000000000a1', '   ', 'private', now()) $$,
+    '23514',
+    null,
+    'a blank bundle name is rejected by a check constraint'
+);
+
+select throws_ok(
+    $$ insert into public.collections (
+           id, owner_id, name, visibility, bundle_position, created_at
+       )
+       values ('22000000-0000-0000-0000-0000000000c1',
+               '20000000-0000-0000-0000-0000000000a1', 'X', 'private', 2, now()) $$,
+    '23514',
+    null,
+    'a bundle position without a bundle is rejected by a check constraint'
+);
+
+select throws_ok(
+    $$ insert into public.columns (
+           id, owner_id, collection_id, label, data_type, position, enum_values,
+           created_at
+       )
+       values ('23000000-0000-0000-0000-0000000000c1',
+               '20000000-0000-0000-0000-0000000000a1',
+               '22000000-0000-0000-0000-0000000000a1', 'Type', 'widget', 1, null, now()) $$,
+    '23514',
+    null,
+    'an unknown column data type is rejected by a check constraint'
+);
+
+select throws_ok(
+    $$ insert into public.columns (
+           id, owner_id, collection_id, label, data_type, position, enum_values,
+           created_at
+       )
+       values ('23000000-0000-0000-0000-0000000000c2',
+               '20000000-0000-0000-0000-0000000000a1',
+               '22000000-0000-0000-0000-0000000000a1', 'Type', 'enum', 1, null, now()) $$,
+    '23514',
+    null,
+    'an enum column without enum values is rejected by a check constraint'
 );
 
 set local role authenticated;
