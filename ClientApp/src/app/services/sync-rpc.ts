@@ -61,10 +61,42 @@ export interface SyncDeleteResult {
     serverRevision: number | null;
 }
 
+export interface SyncPullDeltaRequest {
+    ownerId: string;
+    entityType: SyncEntityType;
+    afterRevision: number;
+}
+
+export interface SyncPullSnapshotRequest {
+    ownerId: string;
+    entityType: SyncEntityType;
+}
+
+export interface SyncRemoteEntity {
+    entityType: SyncEntityType;
+    entityId: string;
+    serverRevision: number;
+    /** ISO UTC; null for a live row. */
+    deletedAt: string | null;
+    /** Null only when deletedAt is non-null. */
+    fields: Record<string, unknown> | null;
+}
+
+export type SyncPullStatus = 'ok' | 'cursor_expired';
+
+export interface SyncPullResult {
+    status: SyncPullStatus;
+    entityType: SyncEntityType;
+    entities: SyncRemoteEntity[];
+    highWaterRevision: number;
+}
+
 export interface SyncRpcAdapter {
     create(request: SyncCreateRequest): Promise<SyncCreateResult>;
     patch(request: SyncPatchRequest): Promise<SyncPatchResult>;
     delete(request: SyncDeleteRequest): Promise<SyncDeleteResult>;
+    pullDelta(request: SyncPullDeltaRequest): Promise<SyncPullResult>;
+    pullSnapshot(request: SyncPullSnapshotRequest): Promise<SyncPullResult>;
 }
 
 const syncEntityTypes: readonly SyncEntityType[] = [
@@ -94,6 +126,8 @@ const syncDeleteStatuses: readonly SyncDeleteStatus[] = [
     'idempotent',
     'dropped',
 ];
+
+const syncPullStatuses: readonly SyncPullStatus[] = ['ok', 'cursor_expired'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -277,6 +311,87 @@ function parseDeleteResponse(request: SyncDeleteRequest, data: unknown): SyncDel
     };
 }
 
+function normalizeTimestamp(value: unknown, message: string): string {
+    if (typeof value !== 'string') throw new Error(message);
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) throw new Error(message);
+    return date.toISOString();
+}
+
+function parseRemoteEntity(entityType: SyncEntityType, value: unknown): SyncRemoteEntity {
+    if (!isRecord(value)) {
+        throw new Error('Sync pull entity is malformed.');
+    }
+    if (value['entity_type'] !== entityType) {
+        throw new Error('Sync pull entity type does not match the stream.');
+    }
+    const entityId = value['entity_id'];
+    if (typeof entityId !== 'string' || entityId === '') {
+        throw new Error('Sync pull entity id is invalid.');
+    }
+    const revision = value['server_revision'];
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) {
+        throw new Error('Sync pull entity revision is invalid.');
+    }
+    const deletedAtRaw = value['deleted_at'];
+    if (deletedAtRaw === null) {
+        return {
+            entityType,
+            entityId,
+            serverRevision: revision,
+            deletedAt: null,
+            fields: normalizeFields(value['fields']),
+        };
+    }
+    const deletedAt = normalizeTimestamp(
+        deletedAtRaw,
+        'Sync pull entity deletion time is invalid.',
+    );
+    if (value['fields'] !== null) {
+        throw new Error('Sync pull tombstone fields must be null.');
+    }
+    return {
+        entityType,
+        entityId,
+        serverRevision: revision,
+        deletedAt,
+        fields: null,
+    };
+}
+
+function parsePullResponse(entityType: SyncEntityType, data: unknown): SyncPullResult {
+    if (!isRecord(data)) {
+        throw new Error('Sync pull response is malformed.');
+    }
+    const status = data['status'];
+    if (typeof status !== 'string'
+        || !(syncPullStatuses as readonly string[]).includes(status)) {
+        throw new Error('Sync pull response status is invalid.');
+    }
+    const responseType = data['entity_type'];
+    if (typeof responseType !== 'string'
+        || !(syncEntityTypes as readonly string[]).includes(responseType)) {
+        throw new Error('Sync pull response entity type is invalid.');
+    }
+    if (responseType !== entityType) {
+        throw new Error('Sync pull response entity type does not match the stream.');
+    }
+    const rawEntities = data['entities'];
+    if (!Array.isArray(rawEntities)) {
+        throw new Error('Sync pull response entities are missing.');
+    }
+    const highWater = data['high_water_revision'];
+    if (typeof highWater !== 'number' || !Number.isInteger(highWater) || highWater < 0) {
+        throw new Error('Sync pull response revision is missing.');
+    }
+    return {
+        status: status as SyncPullStatus,
+        entityType,
+        entities: rawEntities.map((entity) => parseRemoteEntity(entityType, entity)),
+        highWaterRevision: highWater,
+    };
+}
+
 /**
  * The only place that calls the sync RPC and parses its response envelope. Field names
  * cross the wire unchanged (camelCase domain names); only `createdAt` is normalized to
@@ -320,6 +435,25 @@ export class SupabaseSyncRpcAdapter implements SyncRpcAdapter {
         });
         if (error) throw toError(error);
         return parseDeleteResponse(request, data);
+    }
+
+    async pullDelta(request: SyncPullDeltaRequest): Promise<SyncPullResult> {
+        const { data, error } = await this.auth.client.rpc('sync_pull_delta', {
+            p_owner_id: request.ownerId,
+            p_entity_type: request.entityType,
+            p_after_revision: request.afterRevision,
+        });
+        if (error) throw toError(error);
+        return parsePullResponse(request.entityType, data);
+    }
+
+    async pullSnapshot(request: SyncPullSnapshotRequest): Promise<SyncPullResult> {
+        const { data, error } = await this.auth.client.rpc('sync_pull_snapshot', {
+            p_owner_id: request.ownerId,
+            p_entity_type: request.entityType,
+        });
+        if (error) throw toError(error);
+        return parsePullResponse(request.entityType, data);
     }
 }
 

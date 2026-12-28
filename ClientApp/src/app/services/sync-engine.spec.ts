@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cellValueId } from '../utils/cell-id.utils';
 import { SyncEngine } from './sync-engine';
-import { SYNC_RPC, SyncCreateRequest, SyncCreateResult } from './sync-rpc';
+import {
+    SYNC_RPC,
+    SyncCreateRequest,
+    SyncCreateResult,
+    SyncPullDeltaRequest,
+    SyncPullResult,
+    SyncRemoteEntity,
+} from './sync-rpc';
 import { FakeSyncRpcAdapter } from './sync-rpc.fake';
 import { NewEntity, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
@@ -1038,5 +1045,290 @@ describe('SyncEngine', () => {
         });
         expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
         expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+});
+
+describe('SyncEngine pull', () => {
+    function remote(
+        entityType: SyncRemoteEntity['entityType'],
+        entityId: string,
+        fields: Record<string, unknown> | null,
+        serverRevision: number,
+        deletedAt: string | null = null,
+    ): SyncRemoteEntity {
+        return { entityType, entityId, serverRevision, deletedAt, fields };
+    }
+
+    function okPull(
+        request: SyncPullDeltaRequest,
+        entities: SyncRemoteEntity[] = [],
+        highWaterRevision: number = request.afterRevision,
+    ): SyncPullResult {
+        return {
+            status: 'ok',
+            entityType: request.entityType,
+            entities,
+            highWaterRevision,
+        };
+    }
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+    });
+
+    afterEach(() => {
+        TestBed.resetTestingModule();
+    });
+
+    it('resolves without adapter calls or cursor changes for the guest scope', async () => {
+        const { repository, engine, rpc } = configure();
+
+        await expect(engine.pull('guest')).resolves.toBeUndefined();
+
+        expect(rpc.pullDeltaRequests).toEqual([]);
+        expect(rpc.pullSnapshotRequests).toEqual([]);
+        expect(await repository.getCursor('guest', 'bundle')).toBe(0);
+    });
+
+    it('pulls every stream in descriptor order and advances each cursor', async () => {
+        const { repository, engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => okPull(request, [], 4);
+
+        await engine.pull('account-a');
+
+        expect(rpc.pullDeltaRequests.map((request) => request.entityType)).toEqual([
+            'profile',
+            'bundle',
+            'collection',
+            'column',
+            'entry',
+            'entry_value',
+        ]);
+        expect(rpc.pullDeltaRequests.every((request) => request.afterRevision === 0)).toBe(true);
+        expect(rpc.pullDeltaRequests.every((request) => request.ownerId === 'account-a')).toBe(true);
+        expect(rpc.pullSnapshotRequests).toEqual([]);
+        for (const entityType of [
+            'profile',
+            'bundle',
+            'collection',
+            'column',
+            'entry',
+            'entry_value',
+        ] as const) {
+            expect(await repository.getCursor('account-a', entityType)).toBe(4);
+        }
+    });
+
+    it('sends the stored cursor on a second pull and merges remote changes once', async () => {
+        const { repository, engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => {
+            if (request.entityType === 'collection' && request.afterRevision < 3) {
+                return okPull(request, [remote('collection', 'collection-1', {
+                    name: 'Remote',
+                    description: null,
+                    visibility: 'private',
+                    bundleId: null,
+                    bundlePosition: null,
+                    createdAt,
+                }, 3)], 3);
+            }
+            const highWater = request.entityType === 'collection'
+                ? Math.max(request.afterRevision, 3)
+                : request.afterRevision;
+            return okPull(request, [], highWater);
+        };
+
+        await engine.pull('account-a');
+        expect(await repository.getLive('account-a', 'collection', 'collection-1'))
+            .toMatchObject({ serverRevision: 3, fields: { name: 'Remote' } });
+
+        const requestCount = rpc.pullDeltaRequests.length;
+        await engine.pull('account-a');
+
+        const secondPull = rpc.pullDeltaRequests.slice(requestCount);
+        expect(secondPull).toHaveLength(6);
+        const collectionRequest = secondPull.find((request) =>
+            request.entityType === 'collection')!;
+        expect(collectionRequest.afterRevision).toBe(3);
+        expect(await repository.getCursor('account-a', 'collection')).toBe(3);
+        expect(await repository.getLive('account-a', 'collection', 'collection-1'))
+            .toMatchObject({ serverRevision: 3, fields: { name: 'Remote' } });
+        expect(rpc.pullSnapshotRequests).toEqual([]);
+    });
+
+    it('falls back to a snapshot when a delta cursor expires and reconciles stale rows', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.applyPull('account-a', 'collection', [
+            remote('collection', 'collection-stale', { name: 'Stale' }, 2),
+        ], 2, false);
+        rpc.pullDeltaHandler = (request) => request.entityType === 'collection'
+            ? {
+                status: 'cursor_expired',
+                entityType: 'collection',
+                entities: [],
+                highWaterRevision: 10,
+            }
+            : okPull(request);
+        rpc.pullSnapshotHandler = (request) => request.entityType === 'collection'
+            ? {
+                status: 'ok',
+                entityType: 'collection',
+                entities: [remote('collection', 'collection-new', { name: 'Fresh' }, 10)],
+                highWaterRevision: 10,
+            }
+            : { status: 'ok', entityType: request.entityType, entities: [], highWaterRevision: 0 };
+
+        await engine.pull('account-a');
+
+        expect(rpc.pullSnapshotRequests.map((request) => request.entityType))
+            .toEqual(['collection']);
+        expect(await repository.getRecord('account-a', 'collection', 'collection-stale')).toBeNull();
+        expect(await repository.getLive('account-a', 'collection', 'collection-new'))
+            .toMatchObject({ serverRevision: 10, fields: { name: 'Fresh' } });
+        expect(await repository.getCursor('account-a', 'collection')).toBe(10);
+    });
+
+    it('preserves a pending local patch field while merging remote fields', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Local edit',
+            }],
+        });
+        rpc.pullDeltaHandler = (request) => request.entityType === 'collection'
+            ? okPull(request, [remote('collection', 'collection-1', {
+                name: 'Remote',
+                description: 'Remote desc',
+                visibility: 'public',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt,
+            }, 2)], 2)
+            : okPull(request);
+
+        await engine.pull('account-a');
+
+        const record = await repository.getLive('account-a', 'collection', 'collection-1');
+        expect(record?.fields).toMatchObject({
+            name: 'Local edit',
+            description: 'Remote desc',
+            visibility: 'public',
+        });
+        expect(record?.serverRevision).toBe(2);
+        expect(await repository.listOutbox('account-a'))
+            .toEqual(expect.arrayContaining([
+                expect.objectContaining({ kind: 'create' }),
+                expect.objectContaining({ kind: 'patch', field: 'name', value: 'Local edit' }),
+            ]));
+    });
+
+    it('removes the local entity and pending operations when a remote tombstone arrives', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Local edit',
+            }],
+        });
+        rpc.pullDeltaHandler = (request) => request.entityType === 'collection'
+            ? okPull(request, [
+                remote('collection', 'collection-1', null, 5, '2026-12-28T10:00:00.000Z'),
+            ], 5)
+            : okPull(request);
+
+        await engine.pull('account-a');
+
+        expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+        expect(await repository.getCursor('account-a', 'collection')).toBe(5);
+
+        await engine.requestSync('account-a');
+        expect(rpc.requests).toEqual([]);
+        expect(rpc.patchRequests).toEqual([]);
+    });
+
+    it('rejects a delta behind the stored cursor without advancing the cursor', async () => {
+        const { repository, engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => request.entityType === 'bundle'
+            ? okPull(request, [], 5)
+            : okPull(request);
+        await engine.pull('account-a');
+        expect(await repository.getCursor('account-a', 'bundle')).toBe(5);
+
+        rpc.pullDeltaHandler = (request) => request.entityType === 'bundle'
+            ? okPull(request, [], 3)
+            : okPull(request);
+
+        await expect(engine.pull('account-a')).rejects.toThrow('behind the stored cursor');
+        expect(await repository.getCursor('account-a', 'bundle')).toBe(5);
+    });
+
+    it('rejects a malformed pull response without advancing the cursor', async () => {
+        const { repository, engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => request.entityType === 'bundle'
+            ? {
+                status: 'ok',
+                entityType: 'bundle',
+                entities: [remote('bundle', 'bundle-1', null, 3)],
+                highWaterRevision: 3,
+            }
+            : okPull(request);
+
+        await expect(engine.pull('account-a')).rejects.toThrow('fields are missing');
+        expect(await repository.getCursor('account-a', 'bundle')).toBe(0);
+        expect(await repository.getRecord('account-a', 'bundle', 'bundle-1')).toBeNull();
+        expect(rpc.pullDeltaRequests).toHaveLength(6);
+    });
+
+    it('pulls the remaining streams when one stream fails, then rejects', async () => {
+        const { repository, engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => {
+            if (request.entityType === 'column') throw new Error('column stream down');
+            return okPull(request, [], 4);
+        };
+
+        await expect(engine.pull('account-a')).rejects.toThrow('column stream down');
+
+        expect(rpc.pullDeltaRequests.map((request) => request.entityType)).toEqual([
+            'profile',
+            'bundle',
+            'collection',
+            'column',
+            'entry',
+            'entry_value',
+        ]);
+        expect(await repository.getCursor('account-a', 'column')).toBe(0);
+        expect(await repository.getCursor('account-a', 'bundle')).toBe(4);
+        expect(await repository.getCursor('account-a', 'entry_value')).toBe(4);
+    });
+
+    it('rejects with an AggregateError when several streams fail', async () => {
+        const { engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => {
+            if (request.entityType === 'column' || request.entityType === 'entry') {
+                throw new Error(`${request.entityType} down`);
+            }
+            return okPull(request);
+        };
+
+        let failure: unknown;
+        try {
+            await engine.pull('account-a');
+        } catch (error) {
+            failure = error;
+        }
+        expect(failure).toBeInstanceOf(AggregateError);
+        const errors = (failure as AggregateError).errors as Error[];
+        expect(errors.map((error) => error.message).sort()).toEqual([
+            'column down',
+            'entry down',
+        ]);
     });
 });

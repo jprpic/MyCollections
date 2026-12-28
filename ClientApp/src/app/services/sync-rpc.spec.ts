@@ -9,6 +9,8 @@ import {
     SyncCreateResult,
     SyncDeleteRequest,
     SyncPatchRequest,
+    SyncPullDeltaRequest,
+    SyncPullSnapshotRequest,
 } from './sync-rpc';
 
 interface RpcCall {
@@ -416,6 +418,231 @@ describe('SupabaseSyncRpcAdapter', () => {
             await expect(adapter.delete(request)).rejects.toThrow();
         }
     });
+
+    it('calls sync_pull_delta with the request parameters and parses entities', async () => {
+        const request: SyncPullDeltaRequest = {
+            ownerId: 'account-a',
+            entityType: 'collection',
+            afterRevision: 3,
+        };
+        const { adapter, calls } = configure(async () => ({
+            data: {
+                status: 'ok',
+                entity_type: 'collection',
+                entities: [
+                    {
+                        entity_type: 'collection',
+                        entity_id: 'collection-1',
+                        server_revision: 4,
+                        deleted_at: null,
+                        fields: {
+                            name: 'Vinyls',
+                            description: null,
+                            visibility: 'private',
+                            bundleId: null,
+                            bundlePosition: null,
+                            createdAt: '2026-12-27T10:00:00+00:00',
+                        },
+                    },
+                    {
+                        entity_type: 'collection',
+                        entity_id: 'collection-2',
+                        server_revision: 5,
+                        deleted_at: '2026-12-28T10:00:00+00:00',
+                        fields: null,
+                    },
+                ],
+                high_water_revision: 7,
+            },
+            error: null,
+        }));
+
+        const result = await adapter.pullDelta(request);
+
+        expect(calls).toEqual([{
+            name: 'sync_pull_delta',
+            params: {
+                p_owner_id: 'account-a',
+                p_entity_type: 'collection',
+                p_after_revision: 3,
+            },
+        }]);
+        expect(result).toEqual({
+            status: 'ok',
+            entityType: 'collection',
+            entities: [
+                {
+                    entityType: 'collection',
+                    entityId: 'collection-1',
+                    serverRevision: 4,
+                    deletedAt: null,
+                    fields: expect.objectContaining({
+                        name: 'Vinyls',
+                        createdAt: '2026-12-27T10:00:00.000Z',
+                    }),
+                },
+                {
+                    entityType: 'collection',
+                    entityId: 'collection-2',
+                    serverRevision: 5,
+                    deletedAt: '2026-12-28T10:00:00.000Z',
+                    fields: null,
+                },
+            ],
+            highWaterRevision: 7,
+        });
+    });
+
+    it('calls sync_pull_snapshot with the request parameters and parses the envelope', async () => {
+        const request: SyncPullSnapshotRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+        };
+        const { adapter, calls } = configure(async () => ({
+            data: {
+                status: 'ok',
+                entity_type: 'bundle',
+                entities: [
+                    {
+                        entity_type: 'bundle',
+                        entity_id: 'bundle-1',
+                        server_revision: 6,
+                        deleted_at: null,
+                        fields: {
+                            name: 'Records',
+                            description: null,
+                            visibility: 'private',
+                            createdAt: '2026-12-27T10:00:00+00:00',
+                        },
+                    },
+                ],
+                high_water_revision: 6,
+            },
+            error: null,
+        }));
+
+        const result = await adapter.pullSnapshot(request);
+
+        expect(calls).toEqual([{
+            name: 'sync_pull_snapshot',
+            params: {
+                p_owner_id: 'account-a',
+                p_entity_type: 'bundle',
+            },
+        }]);
+        expect(result).toEqual({
+            status: 'ok',
+            entityType: 'bundle',
+            entities: [
+                expect.objectContaining({
+                    entityId: 'bundle-1',
+                    serverRevision: 6,
+                    deletedAt: null,
+                    fields: expect.objectContaining({
+                        name: 'Records',
+                        createdAt: '2026-12-27T10:00:00.000Z',
+                    }),
+                }),
+            ],
+            highWaterRevision: 6,
+        });
+    });
+
+    it('parses a cursor_expired pull delta envelope', async () => {
+        const request: SyncPullDeltaRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+            afterRevision: 1,
+        };
+        const { adapter } = configure(async () => ({
+            data: {
+                status: 'cursor_expired',
+                entity_type: 'bundle',
+                entities: [],
+                high_water_revision: 12,
+            },
+            error: null,
+        }));
+
+        await expect(adapter.pullDelta(request)).resolves.toEqual({
+            status: 'cursor_expired',
+            entityType: 'bundle',
+            entities: [],
+            highWaterRevision: 12,
+        });
+    });
+
+    it('throws the Supabase error for a failed pull', async () => {
+        const request: SyncPullDeltaRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+            afterRevision: 0,
+        };
+        const { adapter } = configure(async () => ({
+            data: null,
+            error: { message: 'owner unavailable' },
+        }));
+
+        await expect(adapter.pullDelta(request)).rejects.toThrow('owner unavailable');
+    });
+
+    it('rejects malformed pull responses', async () => {
+        const request: SyncPullDeltaRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+            afterRevision: 0,
+        };
+        const entity = {
+            entity_type: 'bundle',
+            entity_id: 'bundle-1',
+            server_revision: 4,
+            deleted_at: null,
+            fields: {
+                name: 'Alpha',
+                description: null,
+                visibility: 'private',
+                createdAt: '2026-12-27T10:00:00+00:00',
+            },
+        };
+        const base = {
+            status: 'ok',
+            entity_type: 'bundle',
+            entities: [entity],
+            high_water_revision: 4,
+        };
+        const malformedResponses: unknown[] = [
+            null,
+            { ...base, status: 'unknown' },
+            { ...base, entity_type: 'widget' },
+            { ...base, entity_type: 'collection' },
+            { ...base, entities: 'nope' },
+            { ...base, high_water_revision: null },
+            { ...base, high_water_revision: -1 },
+            { ...base, entities: [null] },
+            { ...base, entities: [{ ...entity, entity_type: 'collection' }] },
+            { ...base, entities: [{ ...entity, entity_id: '' }] },
+            { ...base, entities: [{ ...entity, server_revision: null }] },
+            { ...base, entities: [{ ...entity, server_revision: -1 }] },
+            { ...base, entities: [{ ...entity, fields: null }] },
+            { ...base, entities: [{ ...entity, fields: { createdAt: 'not-a-date' } }] },
+            { ...base, entities: [{ ...entity, deleted_at: 'not-a-date', fields: null }] },
+            {
+                ...base,
+                entities: [{
+                    ...entity,
+                    deleted_at: '2026-12-28T10:00:00Z',
+                    fields: { name: 'x' },
+                }],
+            },
+            { ...base, entities: [{ ...entity, deleted_at: '2026-12-28T10:00:00Z' }] },
+        ];
+
+        for (const data of malformedResponses) {
+            TestBed.resetTestingModule();
+            const { adapter } = configure(async () => ({ data, error: null }));
+            await expect(adapter.pullDelta(request)).rejects.toThrow();
+        }
+    });
 });
 
 describe('FakeSyncRpcAdapter', () => {
@@ -500,5 +727,54 @@ describe('FakeSyncRpcAdapter', () => {
         });
         expect((await fake.delete(deleteRequest)).status).toBe('dropped');
         expect(fake.deleteRequests).toHaveLength(2);
+    });
+
+    it('records pull requests and delegates to their handlers and defaults', async () => {
+        const { FakeSyncRpcAdapter } = await import('./sync-rpc.fake');
+        const fake = new FakeSyncRpcAdapter();
+        const deltaRequest: SyncPullDeltaRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+            afterRevision: 4,
+        };
+        const snapshotRequest: SyncPullSnapshotRequest = {
+            ownerId: 'account-a',
+            entityType: 'bundle',
+        };
+
+        await expect(fake.pullDelta(deltaRequest)).resolves.toEqual({
+            status: 'ok',
+            entityType: 'bundle',
+            entities: [],
+            highWaterRevision: 4,
+        });
+        fake.pullDeltaHandler = (received) => ({
+            status: 'cursor_expired',
+            entityType: received.entityType,
+            entities: [],
+            highWaterRevision: 9,
+        });
+        await expect(fake.pullDelta(deltaRequest)).resolves.toMatchObject({
+            status: 'cursor_expired',
+            highWaterRevision: 9,
+        });
+        expect(fake.pullDeltaRequests).toHaveLength(2);
+        expect(fake.pullDeltaRequests[0]).toEqual(deltaRequest);
+
+        await expect(fake.pullSnapshot(snapshotRequest)).resolves.toEqual({
+            status: 'ok',
+            entityType: 'bundle',
+            entities: [],
+            highWaterRevision: 0,
+        });
+        fake.pullSnapshotHandler = (received) => ({
+            status: 'ok',
+            entityType: received.entityType,
+            entities: [],
+            highWaterRevision: 9,
+        });
+        expect((await fake.pullSnapshot(snapshotRequest)).highWaterRevision).toBe(9);
+        expect(fake.pullSnapshotRequests).toHaveLength(2);
+        expect(fake.pullSnapshotRequests[0]).toEqual(snapshotRequest);
     });
 });

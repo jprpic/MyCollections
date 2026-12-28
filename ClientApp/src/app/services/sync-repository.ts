@@ -2,7 +2,7 @@ import { Inject, Injectable, InjectionToken } from '@angular/core';
 
 import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import type { SyncEntityType, SyncOperationKind } from '../models/sync.model';
-import type { SyncCreateResult, SyncPatchResult } from './sync-rpc';
+import type { SyncCreateResult, SyncPatchResult, SyncRemoteEntity } from './sync-rpc';
 
 export interface EntityRecord {
     key: string;
@@ -102,6 +102,10 @@ function operationKey(
     field?: string,
 ): string {
     return JSON.stringify([ownerId, entityType, entityId, kind, field ?? null]);
+}
+
+function cursorKey(ownerId: string, entityType: SyncEntityType): string {
+    return JSON.stringify([ownerId, entityType]);
 }
 
 const claimableEntityTypes: SyncEntityType[] = Object.values(SYNC_ENTITY_GRAPH)
@@ -470,6 +474,115 @@ export class SyncRepository {
         );
     }
 
+    /**
+     * Merges pulled remote entities for one owner stream and advances the stream's
+     * cursor in one transaction. Remote tombstones remove the local entity and every
+     * pending operation; remote fields never overwrite a field with a pending local
+     * patch; a snapshot reconciliation removes acknowledged local records the snapshot
+     * omitted.
+     */
+    async applyPull(
+        ownerId: string,
+        entityType: SyncEntityType,
+        entities: readonly SyncRemoteEntity[],
+        highWaterRevision: number,
+        replaceSnapshot: boolean,
+    ): Promise<void> {
+        await this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities' },
+                { store: 'outbox' },
+                { store: 'cursors' },
+            ],
+            (view) => {
+                const outboxByEntity = new Map<string, OutboxOperation[]>();
+                const pendingPatchFields = new Map<string, Set<string>>();
+                const indexOperation = (operation: OutboxOperation): void => {
+                    if (operation.ownerId !== ownerId || operation.entityType !== entityType) {
+                        return;
+                    }
+                    const list = outboxByEntity.get(operation.entityId);
+                    if (list) list.push(operation);
+                    else outboxByEntity.set(operation.entityId, [operation]);
+                    if (operation.kind === 'patch' && operation.field !== null) {
+                        const fields = pendingPatchFields.get(operation.entityId);
+                        if (fields) fields.add(operation.field);
+                        else pendingPatchFields.set(operation.entityId, new Set([operation.field]));
+                    }
+                };
+                for (const operation of view.getAll('outbox')) indexOperation(operation);
+
+                const removeEntity = (recordKey: string, entityId: string): void => {
+                    view.delete('entities', recordKey);
+                    for (const operation of outboxByEntity.get(entityId) ?? []) {
+                        view.delete('outbox', operation.key);
+                    }
+                };
+
+                if (replaceSnapshot) {
+                    const liveRemoteIds = new Set(
+                        entities
+                            .filter((entity) => entity.deletedAt === null)
+                            .map((entity) => entity.entityId),
+                    );
+                    for (const record of view.getAll('entities')) {
+                        if (record.ownerId !== ownerId || record.entityType !== entityType) {
+                            continue;
+                        }
+                        if (record.serverRevision !== null
+                            && !record.deletedLocally
+                            && !liveRemoteIds.has(record.id)) {
+                            removeEntity(record.key, record.id);
+                        }
+                    }
+                }
+
+                for (const remote of entities) {
+                    const recordKey = entityKey(ownerId, entityType, remote.entityId);
+                    const local = view.get('entities', recordKey);
+
+                    if (remote.deletedAt !== null) {
+                        if (local) removeEntity(recordKey, remote.entityId);
+                        continue;
+                    }
+                    if (local && local.deletedLocally) continue;
+                    if (local
+                        && local.serverRevision !== null
+                        && local.serverRevision > remote.serverRevision) {
+                        continue;
+                    }
+
+                    const pending = pendingPatchFields.get(remote.entityId);
+                    const fields = local ? cloneFields(local.fields) : {};
+                    for (const [field, value] of Object.entries(remote.fields ?? {})) {
+                        if (pending?.has(field)) continue;
+                        fields[field] = value;
+                    }
+                    view.put('entities', {
+                        key: recordKey,
+                        ownerId,
+                        entityType,
+                        id: remote.entityId,
+                        serverRevision: Math.max(
+                            local?.serverRevision ?? 0,
+                            remote.serverRevision,
+                        ),
+                        deletedLocally: false,
+                        fields,
+                    });
+                }
+
+                view.put('cursors', {
+                    key: cursorKey(ownerId, entityType),
+                    ownerId,
+                    entityType,
+                    revision: highWaterRevision,
+                });
+            },
+        );
+    }
+
     async readLive(ownerId: string, entityType: SyncEntityType): Promise<EntityRecord[]> {
         return this.runTransaction('readonly', [{ store: 'entities' }], (view) =>
             view.getAll('entities').filter((record) =>
@@ -505,6 +618,21 @@ export class SyncRepository {
                 return null;
             }
             return record;
+        });
+    }
+
+    /** Returns the stored pull cursor for an owner stream, or 0 when none exists. */
+    async getCursor(ownerId: string, entityType: SyncEntityType): Promise<number> {
+        const key = cursorKey(ownerId, entityType);
+        return this.runTransaction('readonly', [{ store: 'cursors', keys: [key] }], (view) => {
+            const record = view.get('cursors', key);
+            if (!record
+                || record['ownerId'] !== ownerId
+                || record['entityType'] !== entityType) {
+                return 0;
+            }
+            const revision = record['revision'];
+            return typeof revision === 'number' ? revision : 0;
         });
     }
 

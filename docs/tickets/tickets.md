@@ -242,17 +242,19 @@ Design: [Sync edits and deletes](./sync-edits-and-deletes-implementation-design.
 
 ## Pull remote changes into the local store
 
+Design: [Pull remote changes into the local store](./pull-remote-changes-into-the-local-store-implementation-design.md)
+
 **Why:** Changes made on one device have to arrive on the other without overwriting what the user is editing there.
 
 **What to build:** `sync_pull_delta` and `sync_pull_snapshot` returning entities by revision per owner and entity type, with `cursor_expired` when the cursor is older than the stream's minimum valid revision. The client pull and merge path pulls per entity type, falls back to a snapshot on an expired cursor, and merges remote fields without overwriting a local pending patch for the same field. A remote tombstone removes the local entity and its pending operations, and a local patch for a remotely deleted entity is retired with the tombstone instead of being retried. The pull advances the stored cursor after a successful merge.
 
 **Blocked by:** Sync edits and deletes
 
-- [ ] Delta pull returns entities by revision per type; an outdated cursor returns `cursor_expired`; the client falls back to a snapshot and recovers.
-- [ ] A remote field change merges into the local store without overwriting a pending local patch for that same field.
-- [ ] A remote tombstone removes the local entity and its pending operations; a local patch targeting a remotely deleted entity is retired.
-- [ ] The stored cursor advances after a successful merge, and a second pull with no changes returns nothing.
-- [ ] Database tests cover delta, snapshot, and cursor expiry; engine tests cover pending-field preservation, tombstone removal, and snapshot recovery.
+- [x] Delta pull returns entities by revision per type; an outdated cursor returns `cursor_expired`; the client falls back to a snapshot and recovers.
+- [x] A remote field change merges into the local store without overwriting a pending local patch for that same field.
+- [x] A remote tombstone removes the local entity and its pending operations; a local patch targeting a remotely deleted entity is retired.
+- [x] The stored cursor advances after a successful merge, and a second pull with no changes returns nothing.
+- [x] Database tests cover delta, snapshot, and cursor expiry; engine tests cover pending-field preservation, tombstone removal, and snapshot recovery.
 
 ## Refresh data and live screen updates
 

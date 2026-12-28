@@ -11,6 +11,10 @@ import {
     SyncDeleteResult,
     SyncPatchRequest,
     SyncPatchResult,
+    SyncPullDeltaRequest,
+    SyncPullResult,
+    SyncPullSnapshotRequest,
+    SyncRemoteEntity,
 } from './sync-rpc';
 
 type DependencyState = 'ready' | 'unacknowledged' | 'missing';
@@ -56,6 +60,29 @@ export class SyncEngine {
         });
         this.followUps.set(ownerId, { promise, resolve, reject });
         return promise;
+    }
+
+    /**
+     * Pulls every entity stream for a signed-in owner in descriptor order, falling back
+     * to a snapshot when a cursor has expired. A failing stream does not stop the
+     * remaining streams; failures reject once at the end.
+     */
+    async pull(ownerId: string): Promise<void> {
+        if (ownerId === GUEST_OWNER_ID) return;
+        const failures: unknown[] = [];
+        const descriptors = Object.values(SYNC_ENTITY_GRAPH)
+            .sort((left, right) => left.order - right.order);
+        for (const descriptor of descriptors) {
+            try {
+                await this.pullStream(ownerId, descriptor.entityType);
+            } catch (error) {
+                failures.push(error);
+            }
+        }
+        if (failures.length === 1) throw failures[0];
+        if (failures.length > 1) {
+            throw new AggregateError(failures, 'Sync pull failed for several streams.');
+        }
     }
 
     private launchRound(ownerId: string): Promise<void> {
@@ -304,6 +331,85 @@ export class SyncEngine {
         if (result.status !== 'dropped'
             && typeof result.serverRevision !== 'number') {
             throw new Error('Sync response is missing its revision.');
+        }
+    }
+
+    private async pullStream(ownerId: string, entityType: SyncEntityType): Promise<void> {
+        const cursor = await this.repository.getCursor(ownerId, entityType);
+        const deltaRequest: SyncPullDeltaRequest = {
+            ownerId,
+            entityType,
+            afterRevision: cursor,
+        };
+        const delta = await this.rpc.pullDelta(deltaRequest);
+        this.assertPullResultMatches(deltaRequest, delta, true);
+
+        if (delta.status === 'cursor_expired') {
+            const snapshotRequest: SyncPullSnapshotRequest = { ownerId, entityType };
+            const snapshot = await this.rpc.pullSnapshot(snapshotRequest);
+            this.assertPullResultMatches(snapshotRequest, snapshot, false);
+            await this.repository.applyPull(
+                ownerId,
+                entityType,
+                snapshot.entities,
+                snapshot.highWaterRevision,
+                true,
+            );
+            return;
+        }
+
+        if (delta.highWaterRevision < cursor) {
+            throw new Error('Sync pull response is behind the stored cursor.');
+        }
+        await this.repository.applyPull(
+            ownerId,
+            entityType,
+            delta.entities,
+            delta.highWaterRevision,
+            false,
+        );
+    }
+
+    private assertPullResultMatches(
+        request: SyncPullDeltaRequest | SyncPullSnapshotRequest,
+        result: SyncPullResult,
+        allowExpired: boolean,
+    ): void {
+        if (result.entityType !== request.entityType) {
+            throw new Error('Sync pull response did not match the request.');
+        }
+        if (result.status !== 'ok' && !(allowExpired && result.status === 'cursor_expired')) {
+            throw new Error('Sync pull response status is invalid.');
+        }
+        if (!Array.isArray(result.entities)) {
+            throw new Error('Sync pull response is missing its entities.');
+        }
+        if (!Number.isInteger(result.highWaterRevision) || result.highWaterRevision < 0) {
+            throw new Error('Sync pull response revision is invalid.');
+        }
+        for (const entity of result.entities) {
+            this.assertRemoteEntity(request.entityType, entity);
+        }
+    }
+
+    private assertRemoteEntity(entityType: SyncEntityType, entity: SyncRemoteEntity): void {
+        if (!entity || entity.entityType !== entityType) {
+            throw new Error('Sync pull entity did not match the stream.');
+        }
+        if (typeof entity.entityId !== 'string' || entity.entityId === '') {
+            throw new Error('Sync pull entity id is invalid.');
+        }
+        if (!Number.isInteger(entity.serverRevision) || entity.serverRevision < 0) {
+            throw new Error('Sync pull entity revision is invalid.');
+        }
+        if (entity.deletedAt === null) {
+            if (typeof entity.fields !== 'object'
+                || entity.fields === null
+                || Array.isArray(entity.fields)) {
+                throw new Error('Sync pull entity fields are missing.');
+            }
+        } else if (typeof entity.deletedAt !== 'string' || entity.fields !== null) {
+            throw new Error('Sync pull tombstone is malformed.');
         }
     }
 

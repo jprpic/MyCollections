@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 
 import { describe, expect, it, vi } from 'vitest';
 
+import type { SyncRemoteEntity } from './sync-rpc';
 import { EntityRecord, NewEntity, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
 const createdAt = '2026-12-27T10:00:00.000Z';
@@ -1528,6 +1529,325 @@ describe('SyncRepository', () => {
             deleteSpy.mockRestore();
         }
 
+        expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
+    });
+});
+
+describe('SyncRepository pull merge', () => {
+    function createRepository(): SyncRepository {
+        return new SyncRepository(`mycollections-sync-test-${crypto.randomUUID()}`);
+    }
+
+    function remoteEntity(
+        entityType: SyncRemoteEntity['entityType'],
+        entityId: string,
+        fields: Record<string, unknown> | null,
+        serverRevision: number,
+        deletedAt: string | null = null,
+    ): SyncRemoteEntity {
+        return { entityType, entityId, serverRevision, deletedAt, fields };
+    }
+
+    it('defaults the cursor to 0 and round-trips it per owner and stream', async () => {
+        const repository = createRepository();
+        expect(await repository.getCursor('account-1', 'bundle')).toBe(0);
+
+        await repository.applyPull('account-1', 'bundle', [], 7, false);
+        expect(await repository.getCursor('account-1', 'bundle')).toBe(7);
+        expect(await repository.getCursor('account-1', 'collection')).toBe(0);
+        expect(await repository.getCursor('account-2', 'bundle')).toBe(0);
+
+        await repository.applyPull('account-1', 'bundle', [], 9, false);
+        expect(await repository.getCursor('account-1', 'bundle')).toBe(9);
+    });
+
+    it('creates local records for remote entities absent locally and advances the cursor', async () => {
+        const repository = createRepository();
+        const fields = {
+            name: 'Vinyls',
+            description: null,
+            visibility: 'private',
+            bundleId: null,
+            bundlePosition: null,
+            createdAt,
+        };
+
+        await repository.applyPull(
+            'account-1',
+            'collection',
+            [remoteEntity('collection', 'collection-1', fields, 4)],
+            6,
+            false,
+        );
+
+        expect(await repository.getLive('account-1', 'collection', 'collection-1'))
+            .toMatchObject({
+                ownerId: 'account-1',
+                entityType: 'collection',
+                id: 'collection-1',
+                serverRevision: 4,
+                deletedLocally: false,
+                fields,
+            });
+        expect(await repository.getCursor('account-1', 'collection')).toBe(6);
+        expect(await repository.listOutbox('account-1')).toEqual([]);
+    });
+
+    it('merges remote fields without overwriting a pending patch field', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [{
+            entityType: 'collection',
+            id: 'collection-1',
+            fields: {
+                name: 'Local',
+                description: 'Local desc',
+                visibility: 'private',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt,
+            },
+        }]);
+        await repository.apply('account-1', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Local edit',
+            }],
+        });
+        const outboxBefore = await repository.listOutbox('account-1');
+
+        await repository.applyPull('account-1', 'collection', [remoteEntity(
+            'collection',
+            'collection-1',
+            {
+                name: 'Remote',
+                description: 'Remote desc',
+                visibility: 'public',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt,
+            },
+            3,
+        )], 5, false);
+
+        const record = await repository.getLive('account-1', 'collection', 'collection-1');
+        expect(record?.fields).toEqual({
+            name: 'Local edit',
+            description: 'Remote desc',
+            visibility: 'public',
+            bundleId: null,
+            bundlePosition: null,
+            createdAt,
+        });
+        expect(record?.serverRevision).toBe(3);
+        expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
+        expect(await repository.getCursor('account-1', 'collection')).toBe(5);
+    });
+
+    it('keeps a local record whose revision is newer than the remote row', async () => {
+        const repository = createRepository();
+        await repository.applyPull(
+            'account-1',
+            'bundle',
+            [remoteEntity('bundle', 'bundle-1', { name: 'Newer' }, 6)],
+            6,
+            false,
+        );
+
+        await repository.applyPull(
+            'account-1',
+            'bundle',
+            [remoteEntity('bundle', 'bundle-1', { name: 'Older' }, 4)],
+            8,
+            false,
+        );
+
+        expect(await repository.getLive('account-1', 'bundle', 'bundle-1'))
+            .toMatchObject({ serverRevision: 6, fields: { name: 'Newer' } });
+        expect(await repository.getCursor('account-1', 'bundle')).toBe(8);
+    });
+
+    it('does not resurrect a local pending delete when a remote live row arrives', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'bundle', id: 'bundle-1', fields: { name: 'Local' } },
+        ]);
+        await repository.acknowledgeCreate('account-1', 'bundle', 'bundle-1', {
+            status: 'created',
+            entityType: 'bundle',
+            entityId: 'bundle-1',
+            serverRevision: 1,
+            fields: { name: 'Local' },
+        });
+        await repository.apply('account-1', {
+            deletes: [{ entityType: 'bundle', id: 'bundle-1' }],
+        });
+
+        await repository.applyPull(
+            'account-1',
+            'bundle',
+            [remoteEntity('bundle', 'bundle-1', { name: 'Remote' }, 2)],
+            2,
+            false,
+        );
+
+        expect(await repository.getLive('account-1', 'bundle', 'bundle-1')).toBeNull();
+        expect(await repository.getRecord('account-1', 'bundle', 'bundle-1')).toMatchObject({
+            deletedLocally: true,
+            serverRevision: 1,
+            fields: { name: 'Local' },
+        });
+        const outbox = await repository.listOutbox('account-1');
+        expect(outbox.map((operation) => operation.kind)).toEqual(['delete']);
+    });
+
+    it('removes a local entity and every pending operation when a remote tombstone arrives', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [{
+            entityType: 'collection',
+            id: 'collection-1',
+            fields: { name: 'Local', description: 'D' },
+        }]);
+        await repository.apply('account-1', {
+            patches: [
+                { entityType: 'collection', id: 'collection-1', field: 'name', value: 'Edited' },
+                {
+                    entityType: 'collection',
+                    id: 'collection-1',
+                    field: 'description',
+                    value: 'Edited D',
+                },
+            ],
+        });
+
+        await repository.applyPull(
+            'account-1',
+            'collection',
+            [remoteEntity(
+                'collection',
+                'collection-1',
+                null,
+                5,
+                '2026-12-28T10:00:00.000Z',
+            )],
+            5,
+            false,
+        );
+
+        expect(await repository.getRecord('account-1', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.listOutbox('account-1')).toEqual([]);
+        expect(await repository.getCursor('account-1', 'collection')).toBe(5);
+
+        await repository.applyPull(
+            'account-1',
+            'collection',
+            [remoteEntity(
+                'collection',
+                'unknown-collection',
+                null,
+                6,
+                '2026-12-28T10:00:00.000Z',
+            )],
+            6,
+            false,
+        );
+        expect(await repository.getCursor('account-1', 'collection')).toBe(6);
+    });
+
+    it('reconciles a snapshot by removing absent acknowledged records while keeping pending writes', async () => {
+        const repository = createRepository();
+        await repository.applyPull('account-1', 'collection', [
+            remoteEntity('collection', 'stale', { name: 'Stale' }, 2),
+            remoteEntity('collection', 'kept', { name: 'Kept' }, 2),
+        ], 2, false);
+        await repository.apply('account-1', {
+            patches: [{ entityType: 'collection', id: 'stale', field: 'name', value: 'Stale edit' }],
+        });
+        await repository.create('account-1', [{
+            entityType: 'collection',
+            id: 'pending-create',
+            fields: { name: 'Pending' },
+        }]);
+        await repository.create('account-1', [{
+            entityType: 'collection',
+            id: 'pending-delete',
+            fields: { name: 'To delete' },
+        }]);
+        await repository.acknowledgeCreate('account-1', 'collection', 'pending-delete', {
+            status: 'created',
+            entityType: 'collection',
+            entityId: 'pending-delete',
+            serverRevision: 2,
+            fields: { name: 'To delete' },
+        });
+        await repository.apply('account-1', {
+            deletes: [{ entityType: 'collection', id: 'pending-delete' }],
+        });
+
+        await repository.applyPull(
+            'account-1',
+            'collection',
+            [remoteEntity('collection', 'kept', { name: 'Kept' }, 4)],
+            4,
+            true,
+        );
+
+        expect(await repository.getRecord('account-1', 'collection', 'stale')).toBeNull();
+        expect(await repository.getRecord('account-1', 'collection', 'pending-create')).not.toBeNull();
+        expect(await repository.getRecord('account-1', 'collection', 'pending-delete'))
+            .toMatchObject({ deletedLocally: true });
+        expect(await repository.getLive('account-1', 'collection', 'kept'))
+            .toMatchObject({ serverRevision: 4, fields: { name: 'Kept' } });
+        expect(await repository.getCursor('account-1', 'collection')).toBe(4);
+
+        const outbox = await repository.listOutbox('account-1');
+        expect(outbox.some((operation) => operation.entityId === 'stale')).toBe(false);
+        expect(outbox.some((operation) =>
+            operation.entityId === 'pending-create' && operation.kind === 'create')).toBe(true);
+        expect(outbox.some((operation) =>
+            operation.entityId === 'pending-delete' && operation.kind === 'delete')).toBe(true);
+    });
+
+    it('aborts a pull merge without partial changes when the transaction fails', async () => {
+        const repository = createRepository();
+        await repository.applyPull(
+            'account-1',
+            'bundle',
+            [remoteEntity('bundle', 'bundle-1', { name: 'Kept' }, 2)],
+            2,
+            false,
+        );
+        const outboxBefore = await repository.listOutbox('account-1');
+
+        const originalPut = IDBObjectStore.prototype.put;
+        let putCount = 0;
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+            this: IDBObjectStore,
+            value: unknown,
+            key?: IDBValidKey,
+        ) {
+            putCount++;
+            if (putCount === 2) throw new Error('Simulated pull merge failure');
+            return key === undefined
+                ? originalPut.call(this, value as never)
+                : originalPut.call(this, value as never, key);
+        });
+        try {
+            await expect(repository.applyPull(
+                'account-1',
+                'bundle',
+                [remoteEntity('bundle', 'bundle-2', { name: 'New' }, 3)],
+                3,
+                false,
+            )).rejects.toThrow('Simulated pull merge failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        expect(putCount).toBe(2);
+        expect(await repository.getRecord('account-1', 'bundle', 'bundle-2')).toBeNull();
+        expect(await repository.getCursor('account-1', 'bundle')).toBe(2);
         expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
     });
 });
