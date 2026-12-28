@@ -1,11 +1,26 @@
-import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { CellValues, CollectionDetails, Column, EntryRow } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { orderColumns } from '../../utils/column-editing.utils';
 import { formatCellValue } from '../../utils/entry-values.utils';
+import {
+    SortDirection,
+    TableViewState,
+    activeFilterChips,
+    applyTableView,
+    clearAllFilters,
+    clearFilter,
+    defaultViewState,
+    reconcileViewState,
+    resolveSort,
+    setTextFilter,
+    toggleEnumFilterValue,
+    toggleSort,
+} from '../../utils/table-view.utils';
 import { CollectionDefinitionModalComponent } from '../collection-definition-modal/collection-definition-modal';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 import { RowFormComponent } from '../row-form/row-form';
@@ -42,6 +57,22 @@ export class CollectionPageComponent {
     protected readonly definitionOpen = signal(false);
     protected readonly formBusy = signal(false);
     protected readonly formError = signal('');
+    protected readonly viewState = signal<TableViewState>(defaultViewState());
+    protected readonly columns = computed(() => orderColumns(this.details()?.columns ?? []));
+    protected readonly effectiveSort = computed(() =>
+        resolveSort(this.columns(), this.viewState()),
+    );
+    protected readonly visibleEntries = computed(() =>
+        applyTableView(this.columns(), this.entries(), this.viewState()),
+    );
+    protected readonly filterChips = computed(() =>
+        activeFilterChips(this.columns(), this.viewState()),
+    );
+    protected readonly filteredEmpty = computed(() =>
+        this.entries().length > 0
+        && this.visibleEntries().length === 0
+        && this.filterChips().length > 0,
+    );
     private loadGeneration = 0;
     private currentCollectionId = '';
 
@@ -50,6 +81,7 @@ export class CollectionPageComponent {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((params) => {
                 const collectionId = params.get('collectionId');
+                this.viewState.set(defaultViewState());
                 this.closeRowFormImmediately();
                 this.definitionOpen.set(false);
                 if (!collectionId) {
@@ -114,9 +146,50 @@ export class CollectionPageComponent {
             }
             this.details.set(details);
             this.entries.set(entries);
+            this.viewState.set(reconcileViewState(details.columns, this.viewState()));
         } catch {
             // Keep the details and entries already visible when a reload fails.
         }
+    }
+
+    protected onSort(columnId: string): void {
+        this.viewState.update((state) => toggleSort(this.columns(), state, columnId));
+    }
+
+    protected onTextFilter(columnId: string, text: string): void {
+        this.viewState.update((state) => setTextFilter(state, columnId, text));
+    }
+
+    protected onEnumFilterToggle(columnId: string, valueId: string): void {
+        this.viewState.update((state) => toggleEnumFilterValue(state, columnId, valueId));
+    }
+
+    protected onClearFilter(columnId: string): void {
+        this.viewState.update((state) => clearFilter(state, columnId));
+    }
+
+    protected onClearAllFilters(): void {
+        this.viewState.update((state) => clearAllFilters(state));
+    }
+
+    protected ariaSort(column: Column): 'ascending' | 'descending' | 'none' {
+        const direction = this.sortDirection(column);
+        return direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none';
+    }
+
+    protected sortDirection(column: Column): SortDirection | null {
+        const sort = this.effectiveSort();
+        return sort && sort.columnId === column.id ? sort.direction : null;
+    }
+
+    protected textFilterValue(columnId: string): string {
+        const filter = this.viewState().filters[columnId];
+        return filter && filter.kind === 'text' ? filter.startsWith : '';
+    }
+
+    protected isEnumValueSelected(columnId: string, valueId: string): boolean {
+        const filter = this.viewState().filters[columnId];
+        return !!filter && filter.kind === 'enum' && filter.valueIds.includes(valueId);
     }
 
     protected cancelRowForm(): void {

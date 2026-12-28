@@ -79,18 +79,20 @@ Design: [Enum columns and the values editor](./enum-columns-and-the-values-edito
 
 ## Sort and filter collections
 
+Design: [Sort and filter collections](./sort-and-filter-collections-implementation-design.md)
+
 **Why:** Sorting and filtering are what make a list worth keeping instead of a notebook, and the rules must be the same everywhere they appear.
 
 **What to build:** A pure table-view helper with explicit inputs (columns, entries, cell values, sort, filters) that owns default sort, comparators, filtering, and tiebreaks, plus its UI on the collection view. One sort column at a time: tapping a header sorts ascending on it, tapping again toggles ascending/descending, and tapping another header starts ascending. The default sort is the first column by column order, ascending, with no filters. Comparators: text alphabetical and case-insensitive; number and decimal numeric; enum by the order of the enum's values; date oldest first; bool false before true. Entries with no value in the sort column come after those with a value in both directions, and every comparison tiebreaks by creation time oldest first. Filters: enum columns filter by a multi-select of their values, text columns by a case-insensitive starts-with box; blank selection or input means no filter; filters on different columns combine with AND. Active filters show as chips with a clear action, and a filter that hides every entry shows a calm filtered-empty message instead of the collection's empty state. Sort and filter state is ephemeral: it lives in the collection view only and resets to the default on leaving the collection (including switching bundle tabs) or reopening the app. Column headers are buttons that expose their current sort state to screen readers; filters are keyboard operable.
 
 **Blocked by:** Enum columns and the values editor
 
-- [ ] The pure helper implements default sort, one-column ascending/descending toggle, every type comparator, blanks last in both directions, and the creation-time tiebreak, covered by unit specs.
-- [ ] Clicking a column header sorts ascending; clicking it again toggles descending; clicking another header starts ascending on it; headers expose their sort state.
-- [ ] Enum headers offer a multi-select of the column's values; text headers offer a case-insensitive starts-with box; filters on multiple columns combine with AND.
-- [ ] Active filters render as chips with a clear action; filters that hide every entry show a calm filtered-empty message.
-- [ ] Sort and filter reset to the first column ascending with no filters when leaving the collection or reopening the app.
-- [ ] Rendered tests cover sort toggling, each filter kind, AND combination, clearing, filtered-empty state, and ephemeral reset.
+- [x] The pure helper implements default sort, one-column ascending/descending toggle, every type comparator, blanks last in both directions, and the creation-time tiebreak, covered by unit specs.
+- [x] Clicking a column header sorts ascending; clicking it again toggles descending; clicking another header starts ascending on it; headers expose their sort state.
+- [x] Enum headers offer a multi-select of the column's values; text headers offer a case-insensitive starts-with box; filters on multiple columns combine with AND.
+- [x] Active filters render as chips with a clear action; filters that hide every entry show a calm filtered-empty message.
+- [x] Sort and filter reset to the first column ascending with no filters when leaving the collection or reopening the app.
+- [x] Rendered tests cover sort toggling, each filter kind, AND combination, clearing, filtered-empty state, and ephemeral reset.
 
 ## Start from presets: Vinyls
 

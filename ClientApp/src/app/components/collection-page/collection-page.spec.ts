@@ -172,7 +172,7 @@ describe('CollectionPageComponent', () => {
 
         const table = host.querySelector('.collection-table');
         expect(table).not.toBeNull();
-        expect(Array.from(host.querySelectorAll('.collection-table th'))
+        expect(Array.from(host.querySelectorAll('.collection-table th .sort-header-label'))
             .map((header) => header.textContent?.trim())).toEqual(['Name', 'Artist']);
         expect(host.querySelectorAll('.collection-table tbody tr')).toHaveLength(0);
         expect(host.querySelector('.collection-empty')?.textContent).toContain('No entries yet');
@@ -482,7 +482,7 @@ describe('CollectionPageComponent', () => {
         expect(library.getCollection).toHaveBeenCalledTimes(2);
         expect(library.listEntries).toHaveBeenCalledTimes(2);
         expect(host.querySelector('.collection-name')?.textContent).toContain('Records');
-        expect(Array.from(host.querySelectorAll('.collection-table th'))
+        expect(Array.from(host.querySelectorAll('.collection-table th .sort-header-label'))
             .map((header) => header.textContent?.trim())).toEqual(['Name', 'Artist', 'Year']);
         expect(host.querySelector('.entry-row')?.textContent).toContain('New Record');
         expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
@@ -665,5 +665,437 @@ describe('CollectionPageComponent', () => {
         expect(cards).toHaveLength(2);
         expect(cards[0].querySelectorAll('.entry-card-line')).toHaveLength(0);
         expect(cards[1].querySelector('.entry-card-value')?.textContent).toContain('Very Good');
+    });
+
+    function headerAt(host: HTMLElement, index: number): HTMLTableCellElement {
+        return host.querySelectorAll<HTMLTableCellElement>('.collection-table th')[index];
+    }
+
+    function headerSortButton(host: HTMLElement, label: string): HTMLButtonElement {
+        return Array.from(host.querySelectorAll<HTMLButtonElement>('.sort-header-button'))
+            .find((button) =>
+                button.querySelector('.sort-header-label')?.textContent?.trim() === label,
+            )!;
+    }
+
+    function filterInput(host: HTMLElement, label: string): HTMLInputElement {
+        return host.querySelector<HTMLInputElement>(
+            `input.text-filter-input[aria-label="Filter ${label}"]`,
+        )!;
+    }
+
+    function enumOption(host: HTMLElement, label: string): HTMLInputElement {
+        const option = Array.from(host.querySelectorAll<HTMLElement>('.enum-filter-option'))
+            .find((element) => element.textContent?.trim() === label)!;
+        return option.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    function setCheckbox(
+        fixture: ComponentFixture<TestHostComponent>,
+        checkbox: HTMLInputElement,
+        checked: boolean,
+    ): void {
+        checkbox.checked = checked;
+        checkbox.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+    }
+
+    function visibleRowNames(host: HTMLElement): string[] {
+        return Array.from(host.querySelectorAll('.collection-table tbody tr.entry-row'))
+            .map((row) => row.querySelector('.entry-open-button')?.textContent?.trim() ?? '');
+    }
+
+    function cardHeadlines(host: HTMLElement): string[] {
+        return Array.from(host.querySelectorAll('.entry-card .entry-card-headline'))
+            .map((element) => element.textContent?.trim() ?? '');
+    }
+
+    function detailsWithCondition(): CollectionDetails {
+        const base = collectionDetails();
+        return { collection: base.collection, columns: [...base.columns, { ...conditionColumn }] };
+    }
+
+    it('sorts entries by the first column ascending by default with blanks last', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Wish You Were Here' }),
+            entryRow('entry-2', { 'column-1': 'Dark Side' }),
+            entryRow('entry-3', { 'column-2': 'No name' }),
+        ]);
+        const { host } = await renderAt('/collections/collection-1');
+
+        expect(visibleRowNames(host)).toEqual(['Dark Side', 'Wish You Were Here', '']);
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
+    });
+
+    it('sorts ascending on a new header, toggles descending on the active header, and exposes aria-sort', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
+            entryRow('entry-2', { 'column-1': 'Alpha', 'column-2': 'Amy' }),
+            entryRow('entry-3', { 'column-1': 'Gamma', 'column-2': 'Bob' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        expect(visibleRowNames(host)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+        expect(visibleRowNames(host)).toEqual(['Gamma', 'Beta', 'Alpha']);
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
+        expect(headerSortButton(host, 'Name').textContent).toContain('sorted descending');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(visibleRowNames(host)).toEqual(['Alpha', 'Gamma', 'Beta']);
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('ascending');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('none');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(visibleRowNames(host)).toEqual(['Beta', 'Gamma', 'Alpha']);
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('descending');
+    });
+
+    it('filters text columns case-insensitively by starts-with, shows a chip, and clears from the chip', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+            entryRow('entry-2', { 'column-1': 'dark side of the moon' }),
+            entryRow('entry-3', { 'column-1': 'Wish You Were Here' }),
+            entryRow('entry-4', { 'column-1': 'Darker' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), '  DARK  ');
+
+        expect(visibleRowNames(host)).toEqual(['Dark Side', 'dark side of the moon', 'Darker']);
+        expect(host.querySelector('.filter-chip-label')?.textContent)
+            .toContain('Name: starts with "DARK"');
+
+        host.querySelector<HTMLButtonElement>('button[aria-label="Clear Name filter"]')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(filterInput(host, 'Name').value).toBe('');
+        expect(visibleRowNames(host)).toHaveLength(4);
+    });
+
+    it('filters enum columns with a multi-select of values and shows a chip', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'vg' }),
+            entryRow('entry-3', { 'column-1': 'Another', 'column-3': 'm' }),
+            entryRow('entry-4', { 'column-1': 'No condition' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        setCheckbox(fixture, enumOption(host, 'M'), true);
+        expect(visibleRowNames(host)).toEqual(['Another', 'Dark Side']);
+        expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M');
+
+        setCheckbox(fixture, enumOption(host, 'VG'), true);
+        expect(visibleRowNames(host)).toEqual(['Another', 'Dark Side', 'Wish']);
+        expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M, VG');
+
+        setCheckbox(fixture, enumOption(host, 'VG'), false);
+        setCheckbox(fixture, enumOption(host, 'M'), false);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(visibleRowNames(host)).toHaveLength(4);
+    });
+
+    it('combines filters with AND, clears one chip, and clears all filters while keeping sort', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'dark moon', 'column-3': 'vg' }),
+            entryRow('entry-3', { 'column-1': 'Wish', 'column-3': 'm' }),
+            entryRow('entry-4', { 'column-1': 'Darker', 'column-3': 'm' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'dark');
+        setCheckbox(fixture, enumOption(host, 'M'), true);
+
+        expect(visibleRowNames(host)).toEqual(['Darker', 'Dark Side']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(2);
+
+        host.querySelector<HTMLButtonElement>('button[aria-label="Clear Name filter"]')!.click();
+        fixture.detectChanges();
+
+        expect(visibleRowNames(host)).toEqual(['Wish', 'Darker', 'Dark Side']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M');
+
+        host.querySelector<HTMLButtonElement>('.clear-filters-button')!.click();
+        fixture.detectChanges();
+
+        expect(visibleRowNames(host)).toEqual(['Wish', 'Darker', 'Dark Side', 'dark moon']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(filterInput(host, 'Name').value).toBe('');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
+    });
+
+    it('shows a calm filtered-empty message while keeping chips and controls', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'zzz');
+
+        expect(host.querySelectorAll('.entry-row')).toHaveLength(0);
+        expect(host.querySelector('.collection-filtered-empty')?.textContent)
+            .toContain('No entries match these filters');
+        expect(host.querySelector('.collection-empty')?.textContent)
+            .not.toContain('No entries yet');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(filterInput(host, 'Name')).not.toBeNull();
+    });
+
+    it('keeps the no-entries empty state even when a filter is active', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'dark');
+
+        expect(host.querySelector('.collection-empty')?.textContent).toContain('No entries yet');
+        expect(host.querySelector('.collection-filtered-empty')).toBeNull();
+    });
+
+    it('keeps active sort and filter after adding and editing an entry', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const baseEntries = [
+            entryRow('entry-1', { 'column-1': 'Beta' }),
+            entryRow('entry-2', { 'column-1': 'Alpha' }),
+        ];
+        const added = entryRow('entry-3', { 'column-1': 'Brass' }, '2026-12-27T10:09:00.000Z');
+        const edited = entryRow('entry-3', { 'column-1': 'Zinc' }, '2026-12-27T10:09:00.000Z');
+        library.listEntries
+            .mockResolvedValueOnce(baseEntries)
+            .mockResolvedValueOnce([...baseEntries, added])
+            .mockResolvedValueOnce([baseEntries[0], baseEntries[1], edited]);
+        library.createEntry.mockResolvedValue({ status: 'created', row: added });
+        library.updateEntry.mockResolvedValue({ status: 'saved', row: edited });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'b');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, 'Brass');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(visibleRowNames(host)).toEqual(['Brass', 'Beta']);
+        expect(filterInput(host, 'Name').value).toBe('b');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
+
+        host.querySelector<HTMLElement>('.entry-row')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, 'Zinc');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(library.updateEntry).toHaveBeenCalledWith('entry-3', { 'column-1': 'Zinc' });
+        expect(visibleRowNames(host)).toEqual(['Beta']);
+        expect(filterInput(host, 'Name').value).toBe('b');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+    });
+
+    it('passes the full entries to the definition modal while the view is filtered', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'm' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'dark');
+        expect(visibleRowNames(host)).toEqual(['Dark Side']);
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        const columnButtons = Array.from(
+            host.querySelectorAll<HTMLButtonElement>(
+                'app-collection-definition-modal .column-open-button',
+            ),
+        );
+        columnButtons[2].click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>(
+            'app-collection-definition-modal .value-delete-button',
+        )!.click();
+        fixture.detectChanges();
+
+        expect(
+            host.querySelector(
+                'app-collection-definition-modal .value-delete-confirm',
+            )?.textContent,
+        ).toContain('2 entries use it');
+    });
+
+    it('resets sort and filters when the route collection id changes and when leaving and returning', async () => {
+        isWide.set(true);
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-2'
+                ? collectionDetails('collection-2', 'Books', null)
+                : collectionDetails(),
+        );
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta' }),
+            entryRow('entry-2', { 'column-1': 'Alpha' }),
+        ]);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'b');
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+
+        await router.navigateByUrl('/collections/collection-2');
+        await settle(fixture);
+
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Books');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(filterInput(host, 'Name').value).toBe('');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'a');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        await router.navigateByUrl('/');
+        await settle(fixture);
+        await router.navigateByUrl('/collections/collection-1');
+        await settle(fixture);
+
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(filterInput(host, 'Name').value).toBe('');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+    });
+
+    it('renders sorted and filtered entries as phone cards and shows chips and filtered-empty across layouts', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Wish You Were Here', 'column-2': 'Pink Floyd' }),
+            entryRow('entry-2', { 'column-1': 'Dark Side', 'column-2': 'Pink Floyd' }),
+        ]);
+        isWide.set(false);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        expect(cardHeadlines(host)).toEqual(['Dark Side', 'Wish You Were Here']);
+        expect(host.querySelector('.text-filter-input')).toBeNull();
+
+        isWide.set(true);
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'dark');
+        expect(visibleRowNames(host)).toEqual(['Dark Side']);
+
+        isWide.set(false);
+        fixture.detectChanges();
+        expect(cardHeadlines(host)).toEqual(['Dark Side']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+
+        isWide.set(true);
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'zzz');
+        isWide.set(false);
+        fixture.detectChanges();
+        expect(cardHeadlines(host)).toEqual([]);
+        expect(host.querySelector('.collection-filtered-empty')?.textContent)
+            .toContain('No entries match these filters');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+    });
+
+    it('keeps active sort and filter after deleting an entry', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const beta = entryRow('entry-1', { 'column-1': 'Beta' });
+        const alpha = entryRow('entry-2', { 'column-1': 'Alpha' });
+        library.listEntries
+            .mockResolvedValueOnce([beta, alpha])
+            .mockResolvedValueOnce([alpha]);
+        library.deleteEntry.mockResolvedValue({ status: 'deleted' });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'b');
+        expect(visibleRowNames(host)).toEqual(['Beta']);
+
+        host.querySelector<HTMLElement>('.entry-row')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.delete-entry-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.confirm-delete-button')!.click();
+        await settle(fixture);
+
+        expect(library.deleteEntry).toHaveBeenCalledWith('entry-1');
+        expect(visibleRowNames(host)).toEqual([]);
+        expect(filterInput(host, 'Name').value).toBe('b');
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(host.querySelector('.collection-filtered-empty')?.textContent)
+            .toContain('No entries match these filters');
+    });
+
+    it('reconciles active sort and filters when the definition modal changes columns', async () => {
+        isWide.set(true);
+        const initialDetails = detailsWithCondition();
+        const updatedDetails: CollectionDetails = {
+            collection: { ...initialDetails.collection, name: 'Records' },
+            columns: [initialDetails.columns[0], initialDetails.columns[2]],
+        };
+        library.getCollection
+            .mockResolvedValueOnce(initialDetails)
+            .mockResolvedValueOnce(updatedDetails);
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'm' }),
+        ]);
+        library.updateCollection.mockResolvedValue({
+            status: 'saved',
+            collection: updatedDetails.collection,
+        });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'dark');
+        expect(visibleRowNames(host)).toEqual(['Dark Side']);
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#definition-name')!, 'Records');
+        host.querySelector('.collection-details-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(Array.from(host.querySelectorAll('.collection-table th .sort-header-label'))
+            .map((header) => header.textContent?.trim())).toEqual(['Name', 'Condition']);
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('ascending');
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
+        expect(filterInput(host, 'Name').value).toBe('dark');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(visibleRowNames(host)).toEqual(['Dark Side']);
     });
 });

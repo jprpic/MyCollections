@@ -23,20 +23,90 @@
             </div>
         </header>
 
+        @if (filterChips().length > 0) {
+            <div class="filter-chips" role="group" aria-label="Active filters">
+                @for (chip of filterChips(); track chip.columnId) {
+                    <span class="filter-chip">
+                        <span class="filter-chip-label">{{ chip.label }}</span>
+                        <button
+                            type="button"
+                            class="filter-chip-clear"
+                            [attr.aria-label]="'Clear ' + chip.columnLabel + ' filter'"
+                            (click)="onClearFilter(chip.columnId)"
+                        >&times;</button>
+                    </span>
+                }
+                <button
+                    type="button"
+                    class="clear-filters-button"
+                    (click)="onClearAllFilters()"
+                >Clear filters</button>
+            </div>
+        }
+
         @if (layout.isWide()) {
             <div class="collection-table-wrap">
                 <table class="collection-table" [attr.aria-label]="view.collection.name + ' entries'">
                     <thead>
                         <tr>
-                            @for (column of view.columns; track column.id) {
-                                <th scope="col">{{ column.label }}</th>
+                            @for (column of columns(); track column.id) {
+                                <th scope="col" [attr.aria-sort]="ariaSort(column)">
+                                    <div class="header-cell">
+                                        <button
+                                            type="button"
+                                            class="sort-header-button"
+                                            (click)="onSort(column.id)"
+                                        >
+                                            <span class="sort-header-label">{{ column.label }}</span>
+                                            @if (sortDirection(column); as direction) {
+                                                <span class="sort-indicator" aria-hidden="true">{{
+                                                    direction === 'asc' ? '↑' : '↓'
+                                                }}</span>
+                                                <span class="visually-hidden">{{
+                                                    direction === 'asc'
+                                                        ? 'sorted ascending'
+                                                        : 'sorted descending'
+                                                }}</span>
+                                            }
+                                        </button>
+                                        @if (column.dataType === 'text') {
+                                            <input
+                                                class="text-filter-input"
+                                                type="search"
+                                                autocomplete="off"
+                                                [attr.aria-label]="'Filter ' + column.label"
+                                                [value]="textFilterValue(column.id)"
+                                                (input)="onTextFilter(column.id, $any($event.target).value)"
+                                            >
+                                        } @else if (
+                                            column.dataType === 'enum'
+                                            && (column.enumValues?.length ?? 0) > 0
+                                        ) {
+                                            <details class="enum-filter">
+                                                <summary>Filter {{ column.label }}</summary>
+                                                <div class="enum-filter-options">
+                                                    @for (value of column.enumValues; track value.id) {
+                                                        <label class="enum-filter-option">
+                                                            <input
+                                                                type="checkbox"
+                                                                [checked]="isEnumValueSelected(column.id, value.id)"
+                                                                (change)="onEnumFilterToggle(column.id, value.id)"
+                                                            >
+                                                            <span>{{ value.label }}</span>
+                                                        </label>
+                                                    }
+                                                </div>
+                                            </details>
+                                        }
+                                    </div>
+                                </th>
                             }
                         </tr>
                     </thead>
                     <tbody>
-                        @for (row of entries(); track row.entry.id) {
+                        @for (row of visibleEntries(); track row.entry.id) {
                             <tr class="entry-row" (click)="openEditEntry(row)">
-                                @for (column of view.columns; track column.id; let first = $first) {
+                                @for (column of columns(); track column.id; let first = $first) {
                                     <td>
                                         @if (first) {
                                             <button
@@ -54,16 +124,13 @@
                         }
                     </tbody>
                 </table>
-                @if (entries().length === 0) {
-                    <p class="collection-empty">No entries yet. Entries you add will show up here.</p>
-                }
             </div>
         } @else {
             <div class="collection-cards">
-                @for (row of entries(); track row.entry.id) {
+                @for (row of visibleEntries(); track row.entry.id) {
                     <button type="button" class="entry-card" (click)="openEditEntry(row)">
-                        <span class="entry-card-headline">{{ headline(view.columns, row) }}</span>
-                        @for (line of cardLines(view.columns, row); track line.columnId) {
+                        <span class="entry-card-headline">{{ headline(columns(), row) }}</span>
+                        @for (line of cardLines(columns(), row); track line.columnId) {
                             <span class="entry-card-line">
                                 <span class="entry-card-label">{{ line.label }}</span>
                                 <span class="entry-card-value">{{ line.value }}</span>
@@ -71,15 +138,20 @@
                         }
                     </button>
                 }
-                @if (entries().length === 0) {
-                    <p class="collection-empty">No entries yet. Entries you add will show up here.</p>
-                }
             </div>
+        }
+
+        @if (entries().length === 0) {
+            <p class="collection-empty">No entries yet. Entries you add will show up here.</p>
+        } @else if (filteredEmpty()) {
+            <p class="collection-empty collection-filtered-empty">
+                No entries match these filters.
+            </p>
         }
 
         @if (rowForm(); as form) {
             <app-row-form
-                [columns]="view.columns"
+                [columns]="columns()"
                 [mode]="form.mode"
                 [initialValues]="formValues(form)"
                 [busy]="formBusy()"

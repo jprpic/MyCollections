@@ -28,7 +28,7 @@ export function columnTypeLabel(dataType: ColumnDataType): string {
     return columnTypeLabels[dataType];
 }
 
-function compareStrings(left: string, right: string): number {
+export function compareStrings(left: string, right: string): number {
     return left < right ? -1 : left > right ? 1 : 0;
 }
 
