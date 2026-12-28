@@ -20,6 +20,7 @@ import {
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { canDeleteColumn, columnTypeLabel, orderColumns } from '../../utils/column-editing.utils';
+import { limitReachedMessage } from '../../utils/limits.utils';
 import { ColumnFormComponent, ColumnFormValue } from '../column-form/column-form';
 
 @Component({
@@ -141,6 +142,9 @@ export class CollectionDefinitionModalComponent implements OnInit {
                     dataType: values.dataType,
                 });
             }
+            if (result.status === 'limit-reached') {
+                return limitReachedMessage(result.limit, result.max);
+            }
             if (result.status !== 'saved' && result.status !== 'created') return false;
             this.view.set('list');
             this.editingColumn.set(null);
@@ -204,13 +208,17 @@ export class CollectionDefinitionModalComponent implements OnInit {
         this.confirmingColumnDeleteId.set(null);
     }
 
-    private async runBusy(failureMessage: string, action: () => Promise<boolean>): Promise<void> {
+    private async runBusy(
+        failureMessage: string,
+        action: () => Promise<boolean | string>,
+    ): Promise<void> {
         if (this.busy()) return;
         this.busy.set(true);
         this.errorMessage.set('');
         try {
-            const succeeded = await action();
-            if (!succeeded) this.errorMessage.set(failureMessage);
+            const outcome = await action();
+            if (typeof outcome === 'string') this.errorMessage.set(outcome);
+            else if (!outcome) this.errorMessage.set(failureMessage);
         } catch {
             this.errorMessage.set(failureMessage);
         } finally {

@@ -461,6 +461,31 @@ describe('CollectionPageComponent', () => {
         expect(library.listEntries).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps the row form open with the draft and a limit message when the entry cap is reached', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([entryRow('entry-1', { 'column-1': 'Existing' })]);
+        library.createEntry.mockResolvedValue({
+            status: 'limit-reached',
+            limit: 'max_entries_per_collection',
+            max: 2,
+        });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, 'Dark Side');
+        submitRowForm(fixture, host);
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-1')!.value)
+            .toBe('Dark Side');
+        expect(host.querySelector('app-row-form .form-error')?.textContent)
+            .toContain('at most 2 entries');
+        expect(library.listEntries).toHaveBeenCalledTimes(1);
+        expect(host.querySelectorAll('.entry-card')).toHaveLength(1);
+    });
+
     it('closes an open row form when the route collection id changes', async () => {
         library.getCollection.mockImplementation(async (collectionId) =>
             collectionId === 'collection-1'

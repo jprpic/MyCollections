@@ -416,6 +416,26 @@ describe('CollectionDefinitionModalComponent', () => {
         expect(changed).not.toHaveBeenCalled();
     });
 
+    it('keeps the column form open with a limit message when the column cap is reached', async () => {
+        library.createColumn.mockResolvedValueOnce({
+            status: 'limit-reached',
+            limit: 'max_columns_per_collection',
+            max: 3,
+        });
+        const { fixture, host, changed } = await renderModal();
+
+        host.querySelector<HTMLButtonElement>('.add-column-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#column-form-label')!, 'Released');
+        submitColumnForm(fixture, host);
+        await settle(fixture);
+
+        expect(host.querySelector('app-column-form')).not.toBeNull();
+        expect(host.querySelector('app-column-form .form-error')?.textContent)
+            .toContain('at most 3 columns');
+        expect(changed).not.toHaveBeenCalled();
+    });
+
     it('clears an open column delete confirmation when a column form is opened and closed', async () => {
         const { fixture, host } = await renderModal();
 

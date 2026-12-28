@@ -275,17 +275,19 @@ Design: [Refresh data and live screen updates](./refresh-data-and-live-screen-up
 
 ## Limits from the single config table
 
+Design: [Limits from the single config table](./limits-from-the-single-config-table-implementation-design.md)
+
 **Why:** The four caps must be changeable in one place and can never drift between client, server, and docs, and hitting one must always explain itself.
 
 **What to build:** An `app_limits` key/value config table seeded by migration with entries per collection (10000), columns per collection (10), collections per bundle (10), and bundles per user (10). It holds no user data and is readable by both the anonymous and authenticated roles. The database sync functions read these rows and enforce each limit on every create, rejecting with a clear error; no limit number appears in a check constraint or duplicated in client code. The client reads and caches the rows at startup and enforces a limit only from cached values (fail-open before the first read). Blocked actions — adding an entry past the entry limit, adding a column past the column limit, adding a collection to a bundle past the bundle limit, creating a bundle past the user limit — change nothing and show a clear message naming the limit.
 
 **Blocked by:** Sync new entities to Supabase
 
-- [ ] `app_limits` is seeded with the four limits, is readable by both `anon` and `authenticated`, and is the only place the numbers are defined.
-- [ ] Every limit-bearing create is enforced by the database functions with a clear rejection; database tests cover each limit at and over the cap.
-- [ ] The client reads and caches the limits at startup, fails open before the first read, and blocks over-limit actions with a clear message naming the limit and no partial writes.
-- [ ] Rendered tests cover the blocked messages for entries, columns, bundle members, and bundles.
-- [ ] Changing a seeded limit changes both server enforcement and the client message without code changes.
+- [x] `app_limits` is seeded with the four limits, is readable by both `anon` and `authenticated`, and is the only place the numbers are defined.
+- [x] Every limit-bearing create is enforced by the database functions with a clear rejection; database tests cover each limit at and over the cap.
+- [x] The client reads and caches the limits at startup, fails open before the first read, and blocks over-limit actions with a clear message naming the limit and no partial writes.
+- [x] Rendered tests cover the blocked messages for entries, columns, bundle members, and bundles.
+- [x] Changing a seeded limit changes both server enforcement and the client message without code changes.
 
 ## Share a collection with a signed-in reader
 

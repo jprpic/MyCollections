@@ -252,6 +252,28 @@ describe('BundleSettingsComponent', () => {
         expect(host.querySelector('app-create-collection-form')).toBeNull();
     });
 
+    it('shows the member limit message in the embedded create form without emitting changed', async () => {
+        library.createCollection.mockResolvedValue({
+            status: 'limit-reached',
+            limit: 'max_collections_per_bundle',
+            max: 4,
+        });
+        const { fixture, host, changed } = await renderSettings();
+        await openAddNewCollection(fixture, host);
+
+        const embedded = host.querySelector('app-create-collection-form')!;
+        typeInto(fixture, embedded.querySelector<HTMLInputElement>('#create-collection-name')!, 'Singles');
+        embedded.querySelector('form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-create-collection-form')).not.toBeNull();
+        expect(embedded.querySelector('.form-error')?.textContent)
+            .toContain('at most 4 collections');
+        expect(changed).not.toHaveBeenCalled();
+    });
+
     it('lists standalone collections and adds the chosen one', async () => {
         library.listStandaloneCollections.mockResolvedValue([standalone('standalone-1', 'Books')]);
         const { fixture, host, changed } = await renderSettings();
@@ -296,6 +318,26 @@ describe('BundleSettingsComponent', () => {
         expect(host.querySelector('.settings-error')?.textContent).toContain('Could not add');
         expect(host.querySelector('.pick-empty')?.textContent)
             .toContain('No standalone collections to add.');
+        expect(changed).not.toHaveBeenCalled();
+    });
+
+    it('shows the member limit message in the pick view without emitting changed', async () => {
+        library.listStandaloneCollections.mockResolvedValue([standalone('standalone-1', 'Books')]);
+        library.addCollectionToBundle.mockResolvedValue({
+            status: 'limit-reached',
+            limit: 'max_collections_per_bundle',
+            max: 4,
+        });
+        const { fixture, host, changed } = await renderSettings();
+        await openPickCollection(fixture, host);
+
+        host.querySelector<HTMLButtonElement>('.pick-add-button')!.click();
+        await settle(fixture);
+        fixture.detectChanges();
+
+        expect(host.querySelector('.settings-error')?.textContent)
+            .toContain('at most 4 collections');
+        expect(host.querySelector('.pick-row')).not.toBeNull();
         expect(changed).not.toHaveBeenCalled();
     });
 

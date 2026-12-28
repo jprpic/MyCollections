@@ -11,6 +11,7 @@ import {
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { memberCountLabel, mergeHomeItems } from '../../utils/bundle.utils';
+import { limitReachedMessage } from '../../utils/limits.utils';
 import { CreateBundleFormComponent } from '../create-bundle-form/create-bundle-form';
 import { CreateCollectionFormComponent } from '../create-collection-form/create-collection-form';
 
@@ -118,6 +119,10 @@ export class HomePageComponent {
                 this.createError.set('Give the collection a name.');
                 return;
             }
+            if (result.status === 'limit-reached') {
+                this.createError.set(limitReachedMessage(result.limit, result.max));
+                return;
+            }
             if (result.status !== 'created') {
                 this.createError.set('Could not save the collection. Please try again.');
                 return;
@@ -140,6 +145,14 @@ export class HomePageComponent {
             const result = await this.library.createBundle(input);
             if (result.status === 'invalid-name') {
                 this.createError.set('Give the bundle a name.');
+                return;
+            }
+            if (result.status === 'limit-reached') {
+                this.createError.set(limitReachedMessage(result.limit, result.max));
+                return;
+            }
+            if (result.status !== 'created') {
+                this.createError.set('Could not save the bundle. Please try again.');
                 return;
             }
             this.createMode.set(null);

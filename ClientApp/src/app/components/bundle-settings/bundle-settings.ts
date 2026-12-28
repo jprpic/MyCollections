@@ -2,6 +2,7 @@ import { Component, HostListener, OnInit, inject, input, output, signal } from '
 
 import { Bundle, Collection } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { limitReachedMessage } from '../../utils/limits.utils';
 import {
     CreateCollectionFormComponent,
     CreateCollectionValues,
@@ -119,6 +120,9 @@ export class BundleSettingsComponent implements OnInit {
                 ...values,
                 bundleId: this.bundle().id,
             });
+            if (result.status === 'limit-reached') {
+                return limitReachedMessage(result.limit, result.max);
+            }
             if (result.status !== 'created') return false;
             this.addOptionsOpen.set(false);
             this.view.set('main');
@@ -133,6 +137,9 @@ export class BundleSettingsComponent implements OnInit {
                 this.bundle().id,
                 collection.id,
             );
+            if (result.status === 'limit-reached') {
+                return limitReachedMessage(result.limit, result.max);
+            }
             if (result.status === 'added') {
                 this.addOptionsOpen.set(false);
                 this.view.set('main');
@@ -197,13 +204,17 @@ export class BundleSettingsComponent implements OnInit {
         }
     }
 
-    private async runBusy(failureMessage: string, action: () => Promise<boolean>): Promise<void> {
+    private async runBusy(
+        failureMessage: string,
+        action: () => Promise<boolean | string>,
+    ): Promise<void> {
         if (this.busy()) return;
         this.busy.set(true);
         this.errorMessage.set('');
         try {
-            const succeeded = await action();
-            if (!succeeded) this.errorMessage.set(failureMessage);
+            const outcome = await action();
+            if (typeof outcome === 'string') this.errorMessage.set(outcome);
+            else if (!outcome) this.errorMessage.set(failureMessage);
         } catch {
             this.errorMessage.set(failureMessage);
         } finally {

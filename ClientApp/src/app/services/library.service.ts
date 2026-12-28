@@ -48,6 +48,7 @@ import {
     reorderColumns,
 } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
+import { LimitKey, LimitReachedDetails, checkLimit } from '../utils/limits.utils';
 import { getCollectionPreset } from '../utils/presets.utils';
 import { summarizeSyncState } from '../utils/sync-feedback.utils';
 import {
@@ -57,6 +58,7 @@ import {
     OutboxOperation,
     SyncRepository,
 } from './sync-repository';
+import { LimitsService } from './limits.service';
 import { OwnerScopeService } from './owner-scope.service';
 import { SyncWrites } from './sync-writes';
 
@@ -153,6 +155,7 @@ export class LibraryService {
     private readonly ownerScope = inject(OwnerScopeService);
     private readonly repository = inject(SyncRepository);
     private readonly writes = inject(SyncWrites);
+    private readonly limitsService = inject(LimitsService);
 
     async listCollections(): Promise<Collection[]> {
         const ownerId = await this.ownerScope.resolveOwnerId();
@@ -262,6 +265,11 @@ export class LibraryService {
         const ownerId = await this.ownerScope.resolveOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
+
+        const blocked = await this.enforceLimit('max_bundles_per_user', async () => (
+            await this.repository.readLive(ownerId, 'bundle')
+        ).length);
+        if (blocked) return { status: 'limit-reached', ...blocked };
 
         const description = (input.description ?? '').trim() || null;
         const createdAt = new Date().toISOString();
@@ -373,6 +381,12 @@ export class LibraryService {
         const members = collectionRecords
             .map(mapCollection)
             .filter((member) => member.bundleId === bundleId);
+        const blocked = checkLimit(
+            'max_collections_per_bundle',
+            members.length,
+            this.limitsService.limits(),
+        );
+        if (blocked) return { status: 'limit-reached', ...blocked };
         const bundlePosition = nextBundlePosition(members);
 
         await this.writes.apply(ownerId, {
@@ -444,6 +458,7 @@ export class LibraryService {
 
         let bundleId: string | null = null;
         let bundlePosition: number | null = null;
+        let bundleMemberCount = 0;
         if (input.bundleId !== undefined && input.bundleId !== null) {
             const bundleRecord = await this.repository.getLive(ownerId, 'bundle', input.bundleId);
             if (!bundleRecord) return { status: 'bundle-not-found' };
@@ -452,11 +467,28 @@ export class LibraryService {
             const members = memberRecords
                 .map(mapCollection)
                 .filter((member) => member.bundleId === bundleId);
+            bundleMemberCount = members.length;
             bundlePosition = nextBundlePosition(members);
         }
 
         const description = (input.description ?? '').trim() || null;
         const preset = getCollectionPreset(input.preset);
+        const limits = this.limitsService.limits();
+        // A preset of P columns fits the cap when the Pth column is still below max.
+        const presetBlocked = checkLimit(
+            'max_columns_per_collection',
+            preset.columns.length - 1,
+            limits,
+        );
+        if (presetBlocked) return { status: 'limit-reached', ...presetBlocked };
+        if (bundleId !== null) {
+            const memberBlocked = checkLimit(
+                'max_collections_per_bundle',
+                bundleMemberCount,
+                limits,
+            );
+            if (memberBlocked) return { status: 'limit-reached', ...memberBlocked };
+        }
         const createdAt = new Date().toISOString();
         const collectionId = crypto.randomUUID();
         const collection: Collection = {
@@ -553,6 +585,13 @@ export class LibraryService {
         const columns = mapColumns(columnRecords, collectionId);
         const normalized = this.normalizeValues(columns, values);
         if (Object.keys(normalized).length === 0) return { status: 'empty' };
+
+        const blocked = await this.enforceLimit('max_entries_per_collection', async () => {
+            const entryRecords = await this.repository.readLive(ownerId, 'entry');
+            return entryRecords.filter((record) => record.fields['collectionId'] === collectionId)
+                .length;
+        });
+        if (blocked) return { status: 'limit-reached', ...blocked };
 
         const createdAt = new Date().toISOString();
         const entryId = crypto.randomUUID();
@@ -720,6 +759,12 @@ export class LibraryService {
             if (enumValues === null) return { status: 'invalid-enum-values' };
         }
 
+        const blocked = await this.enforceLimit('max_columns_per_collection', async () => {
+            const columnRecords = await this.repository.readLive(ownerId, 'column');
+            return mapColumns(columnRecords, collectionId).length;
+        });
+        if (blocked) return { status: 'limit-reached', ...blocked };
+
         const columnRecords = await this.repository.readLive(ownerId, 'column');
         const siblings = mapColumns(columnRecords, collectionId);
         const position = nextColumnPosition(siblings);
@@ -858,6 +903,15 @@ export class LibraryService {
         }));
         await this.writes.apply(ownerId, { patches });
         return { status: 'reordered', columns: outcome.columns };
+    }
+
+    private async enforceLimit(
+        limit: LimitKey,
+        countLive: () => Promise<number>,
+    ): Promise<LimitReachedDetails | null> {
+        const limits = this.limitsService.limits();
+        if (limits[limit] === undefined) return null;
+        return checkLimit(limit, await countLive(), limits);
     }
 
     private normalizeValues(columns: Column[], values: CellValues): CellValues {

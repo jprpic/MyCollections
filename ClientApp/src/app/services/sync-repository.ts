@@ -2,6 +2,7 @@ import { Inject, Injectable, InjectionToken } from '@angular/core';
 
 import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import type { SyncEntityType, SyncOperationKind } from '../models/sync.model';
+import type { AppLimitRow } from '../utils/limits.utils';
 import type { SyncCreateResult, SyncPatchResult, SyncRemoteEntity } from './sync-rpc';
 
 export interface EntityRecord {
@@ -66,13 +67,20 @@ export const SYNC_DATABASE_NAME = new InjectionToken<string>('SYNC_DATABASE_NAME
 const entitiesStoreName = 'entities';
 const outboxStoreName = 'outbox';
 const cursorsStoreName = 'cursors';
+const limitsStoreName = 'limits';
 
-type SyncStoreName = 'entities' | 'outbox' | 'cursors';
+type SyncStoreName = 'entities' | 'outbox' | 'cursors' | 'limits';
+
+interface AppLimitsRecord {
+    key: string;
+    rows: AppLimitRow[];
+}
 
 interface SyncStoreRecords {
     entities: EntityRecord;
     outbox: OutboxOperation;
     cursors: Record<string, unknown>;
+    limits: AppLimitsRecord;
 }
 
 type SyncStoreRecord<S extends SyncStoreName> = SyncStoreRecords[S];
@@ -636,6 +644,26 @@ export class SyncRepository {
         });
     }
 
+    /** Returns the cached app_limits rows, or null when no read has been cached yet. */
+    async readAppLimits(): Promise<AppLimitRow[] | null> {
+        const key = 'app_limits';
+        return this.runTransaction('readonly', [{ store: 'limits', keys: [key] }], (view) => {
+            const record = view.get('limits', key);
+            if (!record || !Array.isArray(record.rows)) return null;
+            return record.rows;
+        });
+    }
+
+    /** Replaces the cached app_limits rows in one transaction. */
+    async saveAppLimits(rows: readonly AppLimitRow[]): Promise<void> {
+        await this.runTransaction('readwrite', [{ store: 'limits', keys: [] }], (view) => {
+            view.put('limits', {
+                key: 'app_limits',
+                rows: rows.map((row) => ({ ...row })),
+            });
+        });
+    }
+
     async listOutbox(ownerId: string, entityType?: SyncEntityType): Promise<OutboxOperation[]> {
         return this.runTransaction('readonly', [{ store: 'outbox' }], (view) =>
             view.getAll('outbox')
@@ -972,7 +1000,7 @@ export class SyncRepository {
                 reject(new Error('IndexedDB is required for MyCollections storage.'));
                 return;
             }
-            const request = indexedDB.open(this.databaseName, 1);
+            const request = indexedDB.open(this.databaseName, 2);
             request.onupgradeneeded = () => {
                 const database = request.result;
                 if (!database.objectStoreNames.contains(entitiesStoreName)) {
@@ -983,6 +1011,9 @@ export class SyncRepository {
                 }
                 if (!database.objectStoreNames.contains(cursorsStoreName)) {
                     database.createObjectStore(cursorsStoreName, { keyPath: 'key' });
+                }
+                if (!database.objectStoreNames.contains(limitsStoreName)) {
+                    database.createObjectStore(limitsStoreName, { keyPath: 'key' });
                 }
             };
             request.onsuccess = () => resolve(request.result);

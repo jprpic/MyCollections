@@ -17,6 +17,7 @@ import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { orderColumns } from '../../utils/column-editing.utils';
 import { formatCellValue } from '../../utils/entry-values.utils';
+import { limitReachedMessage } from '../../utils/limits.utils';
 import { describeSyncState } from '../../utils/sync-feedback.utils';
 import {
     SortDirection,
@@ -256,7 +257,12 @@ export class CollectionViewComponent {
         this.formError.set('');
         try {
             if (state.mode === 'create') {
-                await this.library.createEntry(this.currentCollectionId, values);
+                const result = await this.library.createEntry(this.currentCollectionId, values);
+                if (result.status === 'limit-reached') {
+                    this.formError.set(limitReachedMessage(result.limit, result.max));
+                    this.formBusy.set(false);
+                    return;
+                }
             } else if (state.row) {
                 await this.library.updateEntry(state.row.entry.id, values);
             }

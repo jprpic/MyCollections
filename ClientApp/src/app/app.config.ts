@@ -10,6 +10,7 @@ import { provideServiceWorker } from '@angular/service-worker';
 
 import { routes } from './app.routes';
 import { AppUpdateService } from './services/app-update.service';
+import { LimitsService } from './services/limits.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -20,9 +21,10 @@ export const appConfig: ApplicationConfig = {
       // Register right away instead of racing app stability against a 30 s fallback.
       registrationStrategy: 'registerImmediately',
     }),
-    // Begin update monitoring at launch, before any screen mounts.
+    // Begin update monitoring and the limits config read at launch, before any screen mounts.
     provideAppInitializer(() => {
       inject(AppUpdateService);
+      inject(LimitsService);
     }),
   ],
 };

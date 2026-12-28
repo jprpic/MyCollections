@@ -6,9 +6,13 @@ import type { User } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Collection, Column, ColumnCreateDataType, CreateCollectionResult } from '../models/library.model';
+import { AppLimitRow } from '../utils/limits.utils';
 import { cellValueId } from '../utils/cell-id.utils';
 import { AuthService } from './auth.service';
 import { LibraryService } from './library.service';
+import { APP_LIMITS_SOURCE } from './limits-source';
+import { FakeLimitsSource } from './limits-source.fake';
+import { LimitsService } from './limits.service';
 import { GUEST_OWNER_ID } from './owner-scope.service';
 import { SyncEngine } from './sync-engine';
 import { EntityRecord, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
@@ -38,10 +42,16 @@ async function putRaw<T>(databaseName: string, storeName: string, record: T): Pr
 function configureLibrary(options?: {
     initialized?: boolean;
     user?: User | null;
+    limits?: {
+        rows?: AppLimitRow[];
+        handler?: () => Promise<AppLimitRow[]> | AppLimitRow[];
+    };
 }): {
     databaseName: string;
     repository: SyncRepository;
     library: LibraryService;
+    limitsService: LimitsService;
+    limitsSource: FakeLimitsSource;
     auth: { initialized: WritableSignal<boolean>; user: WritableSignal<User | null> };
     syncEngine: {
         requestSync: ReturnType<typeof vi.fn<(ownerId: string) => Promise<void>>>;
@@ -59,17 +69,26 @@ function configureLibrary(options?: {
         pull: vi.fn(async (_ownerId: string): Promise<void> => undefined),
         syncVersion: signal(0),
     };
+    const limitsSource = new FakeLimitsSource();
+    limitsSource.rows = options?.limits?.rows ?? [];
+    limitsSource.handler = options?.limits?.handler ?? null;
     TestBed.configureTestingModule({
         providers: [
             { provide: SYNC_DATABASE_NAME, useValue: databaseName },
             { provide: AuthService, useValue: auth },
             { provide: SyncEngine, useValue: syncEngine },
+            { provide: APP_LIMITS_SOURCE, useValue: limitsSource },
         ],
     });
+    const repository = TestBed.inject(SyncRepository);
+    const limitsService = TestBed.inject(LimitsService);
+    const library = TestBed.inject(LibraryService);
     return {
         databaseName,
-        repository: TestBed.inject(SyncRepository),
-        library: TestBed.inject(LibraryService),
+        repository,
+        library,
+        limitsService,
+        limitsSource,
         auth,
         syncEngine,
     };
@@ -2962,5 +2981,289 @@ describe('LibraryService owner scopes', () => {
         expect(await repository.getRecord('account-a', 'column', 'column-1'))
             .toMatchObject({ deletedLocally: true });
         expect(await library.getCollectionSyncState('collection-1')).toBe('pending');
+    });
+
+    describe('LibraryService limits', () => {
+        const limitRow = (key: string, value: number): AppLimitRow => ({ key, value });
+
+        it('blocks createEntry at the cached entry cap without writing and allows one below', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_entries_per_collection', 2)] },
+            });
+            await limitsService.initialize();
+
+            const created = await library.createCollection({ name: 'Vinyls' });
+            expect(created.status).toBe('created');
+            if (created.status !== 'created') return;
+            const collectionId = created.collection.id;
+            const columnId = (await library.getCollection(collectionId))!.columns[0].id;
+
+            expect((await library.createEntry(collectionId, { [columnId]: 'One' })).status)
+                .toBe('created');
+            expect((await library.createEntry(collectionId, { [columnId]: 'Two' })).status)
+                .toBe('created');
+
+            const entriesBefore = await repository.readLive(GUEST_OWNER_ID, 'entry');
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+            const blocked = await library.createEntry(collectionId, { [columnId]: 'Three' });
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_entries_per_collection',
+                max: 2,
+            });
+            expect(await repository.readLive(GUEST_OWNER_ID, 'entry')).toHaveLength(entriesBefore.length);
+            expect(await repository.readLive(GUEST_OWNER_ID, 'entry_value')).toHaveLength(2);
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+        });
+
+        it('blocks createColumn at the cached column cap without writing and allows one below', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_columns_per_collection', 2)] },
+            });
+            await limitsService.initialize();
+
+            const created = await library.createCollection({ name: 'Vinyls' });
+            expect(created.status).toBe('created');
+            if (created.status !== 'created') return;
+            const collectionId = created.collection.id;
+
+            expect((await library.createColumn(collectionId, { label: 'Artist', dataType: 'text' })).status)
+                .toBe('created');
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+            const blocked = await library.createColumn(collectionId, {
+                label: 'Year',
+                dataType: 'number',
+            });
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_columns_per_collection',
+                max: 2,
+            });
+            expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toHaveLength(2);
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+        });
+
+        it('blocks createCollection when a preset exceeds the cached column cap', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_columns_per_collection', 4)] },
+            });
+            await limitsService.initialize();
+
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+            const blocked = await library.createCollection({ name: 'Vinyls', preset: 'vinyls' });
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_columns_per_collection',
+                max: 4,
+            });
+            expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toHaveLength(0);
+            expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toHaveLength(0);
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+
+            expect((await library.createCollection({ name: 'Small' })).status).toBe('created');
+        });
+
+        it('allows a preset whose columns exactly match the cached column cap', async () => {
+            const { library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_columns_per_collection', 5)] },
+            });
+            await limitsService.initialize();
+
+            const created = await library.createCollection({ name: 'Vinyls', preset: 'vinyls' });
+            expect(created.status).toBe('created');
+        });
+
+        it('blocks createCollection inside a bundle at the cached member cap', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_collections_per_bundle', 2)] },
+            });
+            await limitsService.initialize();
+
+            const bundleResult = await library.createBundle({ name: 'Records' });
+            expect(bundleResult.status).toBe('created');
+            if (bundleResult.status !== 'created') return;
+            const bundleId = bundleResult.bundle.id;
+
+            expect((await library.createCollection({ name: 'One', bundleId })).status).toBe('created');
+            expect((await library.createCollection({ name: 'Two', bundleId })).status).toBe('created');
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+            const blocked = await library.createCollection({ name: 'Three', bundleId });
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_collections_per_bundle',
+                max: 2,
+            });
+            expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toHaveLength(2);
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+        });
+
+        it('blocks addCollectionToBundle at the cached member cap without writing', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_collections_per_bundle', 2)] },
+            });
+            await limitsService.initialize();
+
+            const bundleResult = await library.createBundle({ name: 'Records' });
+            expect(bundleResult.status).toBe('created');
+            if (bundleResult.status !== 'created') return;
+            const bundleId = bundleResult.bundle.id;
+            expect((await library.createCollection({ name: 'One', bundleId })).status).toBe('created');
+            expect((await library.createCollection({ name: 'Two', bundleId })).status).toBe('created');
+            const standalone = await library.createCollection({ name: 'Standalone' });
+            expect(standalone.status).toBe('created');
+            if (standalone.status !== 'created') return;
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+            const blocked = await library.addCollectionToBundle(
+                bundleId,
+                standalone.collection.id,
+            );
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_collections_per_bundle',
+                max: 2,
+            });
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+            expect(await library.getBundle(bundleId)).toMatchObject({
+                collections: [{ name: 'One' }, { name: 'Two' }],
+            });
+            const stored = await repository.getLive(
+                GUEST_OWNER_ID,
+                'collection',
+                standalone.collection.id,
+            );
+            expect(stored?.fields['bundleId']).toBeNull();
+        });
+
+        it('blocks createBundle at the cached bundles-per-user cap without writing', async () => {
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { rows: [limitRow('max_bundles_per_user', 2)] },
+            });
+            await limitsService.initialize();
+
+            expect((await library.createBundle({ name: 'One' })).status).toBe('created');
+            expect((await library.createBundle({ name: 'Two' })).status).toBe('created');
+            const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+            const blocked = await library.createBundle({ name: 'Three' });
+            expect(blocked).toEqual({
+                status: 'limit-reached',
+                limit: 'max_bundles_per_user',
+                max: 2,
+            });
+            expect(await repository.readLive(GUEST_OWNER_ID, 'bundle')).toHaveLength(2);
+            expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(outboxBefore.length);
+        });
+
+        it('fails open before the first limits read completes', async () => {
+            const pending = new Promise<AppLimitRow[]>(() => undefined);
+            const { repository, library, limitsService } = configureLibrary({
+                limits: { handler: () => pending },
+            });
+            expect(limitsService.limits()).toEqual({});
+
+            const created = await library.createCollection({ name: 'Vinyls' });
+            expect(created.status).toBe('created');
+            if (created.status !== 'created') return;
+            const columnId = (await library.getCollection(created.collection.id))!.columns[0].id;
+            for (let index = 0; index < 3; index++) {
+                expect((await library.createEntry(created.collection.id, {
+                    [columnId]: `Row ${index}`,
+                })).status).toBe('created');
+            }
+            expect(await repository.readLive(GUEST_OWNER_ID, 'entry')).toHaveLength(3);
+        });
+
+        it('enforces cached keys individually and fails open for missing keys', async () => {
+            const { library, limitsService } = configureLibrary({
+                limits: {
+                    rows: [
+                        limitRow('max_columns_per_collection', 1),
+                        // No max_entries_per_collection row: entries must fail open.
+                    ],
+                },
+            });
+            await limitsService.initialize();
+
+            const created = await library.createCollection({ name: 'Vinyls' });
+            expect(created.status).toBe('created');
+            if (created.status !== 'created') return;
+            const columnId = (await library.getCollection(created.collection.id))!.columns[0].id;
+
+            expect((await library.createColumn(created.collection.id, {
+                label: 'Extra',
+                dataType: 'text',
+            }))).toEqual({
+                status: 'limit-reached',
+                limit: 'max_columns_per_collection',
+                max: 1,
+            });
+            for (let index = 0; index < 3; index++) {
+                expect((await library.createEntry(created.collection.id, {
+                    [columnId]: `Row ${index}`,
+                })).status).toBe('created');
+            }
+        });
+
+        it('leaves unrelated writes unaffected when limits are cached', async () => {
+            const { library, limitsService } = configureLibrary({
+                limits: {
+                    rows: [
+                        limitRow('max_entries_per_collection', 1),
+                        limitRow('max_columns_per_collection', 1),
+                        limitRow('max_collections_per_bundle', 1),
+                        limitRow('max_bundles_per_user', 1),
+                    ],
+                },
+            });
+            await limitsService.initialize();
+
+            const created = await library.createCollection({ name: 'Vinyls' });
+            expect(created.status).toBe('created');
+            if (created.status !== 'created') return;
+            const collectionId = created.collection.id;
+            const column = (await library.getCollection(collectionId))!.columns[0];
+            const entry = await library.createEntry(collectionId, { [column.id]: 'First' });
+            expect(entry.status).toBe('created');
+            if (entry.status !== 'created') return;
+
+            expect(await library.updateCollection(collectionId, { name: 'Renamed' }))
+                .toMatchObject({ status: 'saved' });
+            expect(await library.updateColumn(column.id, { label: 'Title' }))
+                .toMatchObject({ status: 'saved' });
+            expect(await library.updateEntry(entry.row.entry.id, { [column.id]: 'Second' }))
+                .toMatchObject({ status: 'saved' });
+        });
+
+        it('changing the source values changes the threshold and reported max', async () => {
+            for (const max of [1, 3]) {
+                TestBed.resetTestingModule();
+                const { repository, library, limitsService } = configureLibrary({
+                    limits: { rows: [limitRow('max_entries_per_collection', max)] },
+                });
+                await limitsService.initialize();
+
+                const created = await library.createCollection({ name: 'Vinyls' });
+                expect(created.status).toBe('created');
+                if (created.status !== 'created') continue;
+                const collectionId = created.collection.id;
+                const columnId = (await library.getCollection(collectionId))!.columns[0].id;
+                for (let index = 0; index < max; index++) {
+                    expect((await library.createEntry(collectionId, {
+                        [columnId]: `Row ${index}`,
+                    })).status).toBe('created');
+                }
+
+                expect(await library.createEntry(collectionId, { [columnId]: 'Over' })).toEqual({
+                    status: 'limit-reached',
+                    limit: 'max_entries_per_collection',
+                    max,
+                });
+                expect(await repository.readLive(GUEST_OWNER_ID, 'entry')).toHaveLength(max);
+            }
+        });
     });
 });

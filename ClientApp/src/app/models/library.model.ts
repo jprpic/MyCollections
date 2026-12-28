@@ -1,6 +1,14 @@
+import type { LimitKey } from '../utils/limits.utils';
 import type { PresetId } from '../utils/presets.utils';
 
 export type CollectionVisibility = 'private' | 'public';
+
+/** Returned by limited create actions when the cached config table cap is reached. */
+export interface LimitReachedResult {
+    status: 'limit-reached';
+    limit: LimitKey;
+    max: number;
+}
 
 export type ColumnDataType = 'text' | 'number' | 'decimal' | 'enum' | 'date' | 'bool';
 
@@ -51,7 +59,8 @@ export interface CreateBundleInput {
 
 export type CreateBundleResult =
     | { status: 'created'; bundle: Bundle }
-    | { status: 'invalid-name' };
+    | { status: 'invalid-name' }
+    | LimitReachedResult;
 
 export interface UpdateBundleInput {
     name: string;
@@ -69,7 +78,8 @@ export type AddCollectionToBundleResult =
     | { status: 'added'; collection: Collection }
     | { status: 'bundle-not-found' }
     | { status: 'collection-not-found' }
-    | { status: 'already-in-bundle' };
+    | { status: 'already-in-bundle' }
+    | LimitReachedResult;
 
 export type RemoveCollectionFromBundleResult =
     | { status: 'removed'; collection: Collection }
@@ -103,7 +113,8 @@ export interface CreateCollectionInput {
 export type CreateCollectionResult =
     | { status: 'created'; collection: Collection }
     | { status: 'invalid-name' }
-    | { status: 'bundle-not-found' };
+    | { status: 'bundle-not-found' }
+    | LimitReachedResult;
 
 export type CellValue = string | number | boolean;
 
@@ -124,7 +135,8 @@ export interface EntryRow {
 export type CreateEntryResult =
     | { status: 'created'; row: EntryRow }
     | { status: 'empty' }
-    | { status: 'collection-not-found' };
+    | { status: 'collection-not-found' }
+    | LimitReachedResult;
 
 export type UpdateEntryResult =
     | { status: 'saved'; row: EntryRow }
@@ -158,7 +170,8 @@ export type CreateColumnResult =
     | { status: 'invalid-label' }
     | { status: 'invalid-type' }
     | { status: 'invalid-enum-values' }
-    | { status: 'collection-not-found' };
+    | { status: 'collection-not-found' }
+    | LimitReachedResult;
 
 export interface UpdateColumnInput {
     label: string;

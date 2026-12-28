@@ -464,6 +464,25 @@ describe('HomePageComponent', () => {
         expect(host.querySelector('.form-error')?.textContent).toContain('name');
     });
 
+    it('keeps the bundle form open with the limit message when the bundle cap is reached', async () => {
+        library.createBundle.mockResolvedValue({
+            status: 'limit-reached',
+            limit: 'max_bundles_per_user',
+            max: 2,
+        });
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, 'Records');
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(host.querySelector('.form-error')?.textContent).toContain('at most 2 bundles');
+        expect(TestBed.inject(Router).url).toBe('/');
+    });
+
     it('closes the bundle form on Escape without writing', async () => {
         const { fixture, host } = await renderHome();
         await openCreateBundleForm(fixture, host);

@@ -1850,4 +1850,29 @@ describe('SyncRepository pull merge', () => {
         expect(await repository.getCursor('account-1', 'bundle')).toBe(2);
         expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
     });
+
+    it('caches app limits in the limits store on the upgraded database', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        expect(await repository.readAppLimits()).toBeNull();
+
+        const firstRows = [
+            { key: 'max_entries_per_collection', value: 10000 },
+            { key: 'max_columns_per_collection', value: 10 },
+        ];
+        await repository.saveAppLimits(firstRows);
+        expect(await repository.readAppLimits()).toEqual(firstRows);
+
+        const secondRows = [{ key: 'max_bundles_per_user', value: 4 }];
+        await repository.saveAppLimits(secondRows);
+        expect(await repository.readAppLimits()).toEqual(secondRows);
+
+        const database = await openRawDatabase(databaseName);
+        try {
+            expect(database.version).toBe(2);
+            expect(database.objectStoreNames.contains('limits')).toBe(true);
+        } finally {
+            database.close();
+        }
+    });
 });
