@@ -202,11 +202,11 @@ Design: [One entity graph for sync ordering](./one-entity-graph-for-sync-orderin
 
 **Blocked by:** One transaction runner for the sync repository
 
-- [ ] The entity graph descriptor is the single source for create/send order, claim order, required/optional parent relations, claimability, and create fields.
-- [ ] `SyncEngine` ordering and dependency gating are generic over descriptor relations, preserving profile-first ordering, collection-to-bundle optional gating, and first-non-ready parent behavior.
-- [ ] `SyncRepository` derives claim order and live-only delete cascades from the descriptor; `EntityDelete.children`/`EntityChild` are removed and `LibraryService` no longer pre-reads child entities on delete.
-- [ ] Descriptor tests cover completeness, order/parent invariants, and field alignment with the SQL create whitelists; existing sync-engine, sync-repository, and library specs stay green.
-- [ ] `npm run typecheck` and `npx vitest run` pass.
+- [x] The entity graph descriptor is the single source for create/send order, claim order, required/optional parent relations, claimability, and create fields.
+- [x] `SyncEngine` ordering and dependency gating are generic over descriptor relations, preserving profile-first ordering, collection-to-bundle optional gating, and first-non-ready parent behavior.
+- [x] `SyncRepository` derives claim order and live-only delete cascades from the descriptor; `EntityDelete.children`/`EntityChild` are removed and `LibraryService` no longer pre-reads child entities on delete.
+- [x] Descriptor tests cover completeness, order/parent invariants, and field alignment with the SQL create whitelists; existing sync-engine, sync-repository, and library specs stay green.
+- [x] `npm run typecheck` and `npx vitest run` pass.
 
 ## Trigger sync at the commit seam
 

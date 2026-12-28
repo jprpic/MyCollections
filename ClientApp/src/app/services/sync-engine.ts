@@ -1,19 +1,11 @@
 import { Injectable, inject } from '@angular/core';
 
+import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import { GUEST_OWNER_ID, SyncEntityType } from '../models/sync.model';
 import { OutboxOperation, SyncRepository } from './sync-repository';
 import { SYNC_RPC, SyncCreateRequest, SyncCreateResult } from './sync-rpc';
 
 type DependencyState = 'ready' | 'unacknowledged' | 'missing';
-type HierarchyEntityType = Exclude<SyncEntityType, 'profile'>;
-
-const hierarchyLevels: Record<HierarchyEntityType, number> = {
-    bundle: 0,
-    collection: 1,
-    column: 2,
-    entry: 2,
-    entry_value: 3,
-};
 
 interface FollowUpWaiter {
     promise: Promise<void>;
@@ -22,7 +14,9 @@ interface FollowUpWaiter {
 }
 
 function compareOperations(left: OutboxOperation, right: OutboxOperation): number {
-    return left.createdAt - right.createdAt || left.key.localeCompare(right.key);
+    return SYNC_ENTITY_GRAPH[left.entityType].order - SYNC_ENTITY_GRAPH[right.entityType].order
+        || left.createdAt - right.createdAt
+        || left.key.localeCompare(right.key);
 }
 
 /**
@@ -71,24 +65,12 @@ export class SyncEngine {
 
     private async runRound(ownerId: string): Promise<void> {
         const operations = await this.repository.listOutbox(ownerId);
-        const creates = operations.filter((operation) => operation.kind === 'create');
+        const creates = operations
+            .filter((operation) => operation.kind === 'create')
+            .sort(compareOperations);
         if (creates.length === 0) return;
 
-        const profileCreates = creates
-            .filter((operation) => operation.entityType === 'profile')
-            .sort(compareOperations);
-        const hierarchyCreates = creates
-            .filter((operation) => operation.entityType !== 'profile')
-            .sort((left, right) =>
-                hierarchyLevels[left.entityType as HierarchyEntityType]
-                - hierarchyLevels[right.entityType as HierarchyEntityType]
-                || compareOperations(left, right),
-            );
-
-        for (const operation of profileCreates) {
-            await this.processCreate(ownerId, operation);
-        }
-        for (const operation of hierarchyCreates) {
+        for (const operation of creates) {
             await this.processCreate(ownerId, operation);
         }
     }
@@ -173,44 +155,23 @@ export class SyncEngine {
         entityType: SyncEntityType,
         fields: Record<string, unknown>,
     ): Promise<DependencyState> {
-        switch (entityType) {
-            case 'bundle':
-            case 'profile':
-                return 'ready';
-            case 'collection': {
-                const bundleId = fields['bundleId'];
-                if (typeof bundleId !== 'string' || bundleId === '') return 'ready';
-                const bundle = await this.repository.getLive(ownerId, 'bundle', bundleId);
-                if (!bundle) return 'ready';
-                return bundle.serverRevision === null ? 'unacknowledged' : 'ready';
+        for (const relation of SYNC_ENTITY_GRAPH[entityType].parents) {
+            const parentId = fields[relation.field];
+            if (typeof parentId !== 'string' || parentId === '') {
+                if (relation.presence === 'required') return 'missing';
+                continue;
             }
-            case 'column':
-            case 'entry':
-                return this.requireParent(ownerId, 'collection', fields['collectionId']);
-            case 'entry_value': {
-                const collection = await this.requireParent(
-                    ownerId,
-                    'collection',
-                    fields['collectionId'],
-                );
-                if (collection !== 'ready') return collection;
-                const entry = await this.requireParent(ownerId, 'entry', fields['entryId']);
-                if (entry !== 'ready') return entry;
-                return this.requireParent(ownerId, 'column', fields['columnId']);
+            const parent = await this.repository.getLive(
+                ownerId,
+                relation.entityType,
+                parentId,
+            );
+            if (!parent) {
+                if (relation.presence === 'required') return 'missing';
+                continue;
             }
-            default:
-                return 'ready';
+            if (parent.serverRevision === null) return 'unacknowledged';
         }
-    }
-
-    private async requireParent(
-        ownerId: string,
-        entityType: SyncEntityType,
-        parentId: unknown,
-    ): Promise<DependencyState> {
-        if (typeof parentId !== 'string' || parentId === '') return 'missing';
-        const parent = await this.repository.getLive(ownerId, entityType, parentId);
-        if (!parent) return 'missing';
-        return parent.serverRevision === null ? 'unacknowledged' : 'ready';
+        return 'ready';
     }
 }

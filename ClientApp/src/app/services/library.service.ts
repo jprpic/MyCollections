@@ -50,7 +50,7 @@ import {
 import { normalizeCellValue } from '../utils/entry-values.utils';
 import { getCollectionPreset } from '../utils/presets.utils';
 import { SyncEngine } from './sync-engine';
-import { EntityChild, EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
+import { EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
 import { OwnerScopeService } from './owner-scope.service';
 
 const columnDataTypes: ColumnDataType[] = ['text', 'number', 'decimal', 'enum', 'date', 'bool'];
@@ -609,13 +609,8 @@ export class LibraryService {
         const entryRecord = await this.repository.getLive(ownerId, 'entry', entryId);
         if (!entryRecord) return { status: 'not-found' };
 
-        const cellRecords = await this.repository.readLive(ownerId, 'entry_value');
-        const children = cellRecords
-            .filter((cell) => asString(cell.fields['entryId']) === entryId)
-            .map((cell) => ({ entityType: 'entry_value' as const, id: cell.id }));
-
         await this.repository.apply(ownerId, {
-            deletes: [{ entityType: 'entry', id: entryId, children }],
+            deletes: [{ entityType: 'entry', id: entryId }],
         });
         this.notifyWritten(ownerId);
         return { status: 'deleted' };
@@ -667,31 +662,8 @@ export class LibraryService {
         const record = await this.repository.getLive(ownerId, 'collection', collectionId);
         if (!record) return { status: 'not-found' };
 
-        const [columnRecords, entryRecords, cellRecords] = await Promise.all([
-            this.repository.readLive(ownerId, 'column'),
-            this.repository.readLive(ownerId, 'entry'),
-            this.repository.readLive(ownerId, 'entry_value'),
-        ]);
-        const columns = columnRecords.filter((column) =>
-            asString(column.fields['collectionId']) === collectionId,
-        );
-        const entries = entryRecords.filter((entry) =>
-            asString(entry.fields['collectionId']) === collectionId,
-        );
-        const entryIds = new Set(entries.map((entry) => entry.id));
-        const cells = cellRecords.filter((cell) =>
-            asString(cell.fields['collectionId']) === collectionId
-            || entryIds.has(asString(cell.fields['entryId'])),
-        );
-
-        const children: EntityChild[] = [
-            ...columns.map((column) => ({ entityType: 'column' as const, id: column.id })),
-            ...entries.map((entry) => ({ entityType: 'entry' as const, id: entry.id })),
-            ...cells.map((cell) => ({ entityType: 'entry_value' as const, id: cell.id })),
-        ];
-
         await this.repository.apply(ownerId, {
-            deletes: [{ entityType: 'collection', id: collectionId, children }],
+            deletes: [{ entityType: 'collection', id: collectionId }],
         });
         this.notifyWritten(ownerId);
         return { status: 'deleted' };
@@ -825,13 +797,8 @@ export class LibraryService {
         const siblings = mapColumns(columnRecords, collectionId);
         if (!canDeleteColumn(siblings)) return { status: 'last-column' };
 
-        const cellRecords = await this.repository.readLive(ownerId, 'entry_value');
-        const children: EntityChild[] = cellRecords
-            .filter((cell) => asString(cell.fields['columnId']) === columnId)
-            .map((cell) => ({ entityType: 'entry_value' as const, id: cell.id }));
-
         await this.repository.apply(ownerId, {
-            deletes: [{ entityType: 'column', id: columnId, children }],
+            deletes: [{ entityType: 'column', id: columnId }],
         });
         this.notifyWritten(ownerId);
         return { status: 'deleted' };

@@ -1,5 +1,6 @@
 import { Inject, Injectable, InjectionToken } from '@angular/core';
 
+import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import type { SyncEntityType, SyncOperationKind } from '../models/sync.model';
 import type { SyncCreateResult } from './sync-rpc';
 
@@ -42,15 +43,9 @@ export interface EntityPatch {
     value: unknown;
 }
 
-export interface EntityChild {
-    entityType: SyncEntityType;
-    id: string;
-}
-
 export interface EntityDelete {
     entityType: SyncEntityType;
     id: string;
-    children?: EntityChild[];
 }
 
 export interface RepositoryChangeSet {
@@ -109,13 +104,54 @@ function operationKey(
     return JSON.stringify([ownerId, entityType, entityId, kind, field ?? null]);
 }
 
-const claimableEntityTypes: SyncEntityType[] = [
-    'bundle',
-    'collection',
-    'column',
-    'entry',
-    'entry_value',
-];
+const claimableEntityTypes: SyncEntityType[] = Object.values(SYNC_ENTITY_GRAPH)
+    .filter((descriptor) => descriptor.claimable)
+    .sort((left, right) => left.order - right.order)
+    .map((descriptor) => descriptor.entityType);
+
+type CascadeChild = Pick<EntityDelete, 'entityType' | 'id'>;
+
+/**
+ * Collects the live descendants of a deleted entity by walking required parent
+ * relations from the descriptor breadth-first over the transaction's entity view.
+ */
+function liveCascade(
+    view: SyncTransactionView,
+    ownerId: string,
+    parentType: SyncEntityType,
+    parentId: string,
+): CascadeChild[] {
+    const children: CascadeChild[] = [];
+    const seen = new Set<string>([JSON.stringify([parentType, parentId])]);
+    const queue: CascadeChild[] = [{ entityType: parentType, id: parentId }];
+    while (queue.length > 0) {
+        const current = queue.shift()!;
+        for (const descriptor of Object.values(SYNC_ENTITY_GRAPH)) {
+            const relations = descriptor.parents.filter((relation) =>
+                relation.presence === 'required'
+                && relation.entityType === current.entityType,
+            );
+            if (relations.length === 0) continue;
+            for (const record of view.getAll('entities')) {
+                if (record.ownerId !== ownerId
+                    || record.entityType !== descriptor.entityType
+                    || record.deletedLocally) continue;
+                if (!relations.some((relation) =>
+                    record.fields[relation.field] === current.id)) continue;
+                const key = JSON.stringify([record.entityType, record.id]);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const child: CascadeChild = {
+                    entityType: record.entityType,
+                    id: record.id,
+                };
+                children.push(child);
+                queue.push(child);
+            }
+        }
+    }
+    return children;
+}
 
 function compareStrings(left: string, right: string): number {
     return left < right ? -1 : left > right ? 1 : 0;
@@ -281,7 +317,12 @@ export class SyncRepository {
                 for (const deletion of deletes) {
                     const key = entityKey(ownerId, deletion.entityType, deletion.id);
                     const record = view.get('entities', key);
-                    const children = deletion.children ?? [];
+                    const children = liveCascade(
+                        view,
+                        ownerId,
+                        deletion.entityType,
+                        deletion.id,
+                    );
                     const createOperation = view.get(
                         'outbox',
                         operationKey(ownerId, deletion.entityType, deletion.id, 'create'),

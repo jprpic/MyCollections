@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EntityRecord, NewEntity, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
+const createdAt = '2026-12-27T10:00:00.000Z';
+
 function createRepository(): SyncRepository {
     return new SyncRepository(`mycollections-sync-test-${crypto.randomUUID()}`);
 }
@@ -361,11 +363,7 @@ describe('SyncRepository', () => {
         ]);
 
         await repository.apply('guest', {
-            deletes: [{
-                entityType: 'entry',
-                id: 'entry-1',
-                children: [{ entityType: 'entry_value', id: 'cell-1' }],
-            }],
+            deletes: [{ entityType: 'entry', id: 'entry-1' }],
         });
 
         expect(await repository.readLive('guest', 'entry')).toEqual([]);
@@ -412,11 +410,7 @@ describe('SyncRepository', () => {
         });
 
         await repository.apply('guest', {
-            deletes: [{
-                entityType: 'entry',
-                id: 'entry-1',
-                children: [{ entityType: 'entry_value', id: 'cell-1' }],
-            }],
+            deletes: [{ entityType: 'entry', id: 'entry-1' }],
         });
 
         const rawEntry = await getRaw<EntityRecord>(
@@ -452,6 +446,182 @@ describe('SyncRepository', () => {
         expect(deleteOperation.operationId?.length).toBeGreaterThan(0);
         expect(outbox.filter((operation) => operation.kind === 'patch')).toEqual([]);
         expect(outbox.filter((operation) => operation.entityType === 'entry_value')).toEqual([]);
+    });
+
+    it('deleting a collection purges its live columns, entries, and cells with their outbox ops', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+            { entityType: 'collection', id: 'other-collection', fields: { name: 'Other' } },
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: { collectionId: 'collection-1', label: 'Name', position: 1 },
+            },
+            {
+                entityType: 'column',
+                id: 'other-column',
+                fields: { collectionId: 'other-collection', label: 'Name', position: 1 },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: createdAt },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-1',
+                    value: 'Hello',
+                },
+            },
+        ]);
+
+        await repository.apply('guest', {
+            deletes: [{ entityType: 'collection', id: 'collection-1' }],
+        });
+
+        for (const [entityType, id] of [
+            ['collection', 'collection-1'],
+            ['column', 'column-1'],
+            ['entry', 'entry-1'],
+            ['entry_value', 'cell-1'],
+        ] as const) {
+            expect(await getRaw(
+                databaseName,
+                'entities',
+                JSON.stringify(['guest', entityType, id]),
+            )).toBeUndefined();
+        }
+        expect((await repository.listOutbox('guest')).map((operation) => operation.entityId).sort())
+            .toEqual(['other-collection', 'other-column']);
+        expect(await repository.getLive('guest', 'column', 'other-column')).not.toBeNull();
+    });
+
+    it('deleting an entry or a column cascades to its live cells only', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: { collectionId: 'collection-1', label: 'Name', position: 1 },
+            },
+            {
+                entityType: 'column',
+                id: 'column-2',
+                fields: { collectionId: 'collection-1', label: 'Year', position: 2 },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: createdAt },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-2',
+                fields: { collectionId: 'collection-1', createdAt: createdAt },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-11',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-1',
+                    value: 'a',
+                },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-12',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-2',
+                    value: 1973,
+                },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-21',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-2',
+                    columnId: 'column-1',
+                    value: 'b',
+                },
+            },
+        ]);
+
+        await repository.apply('guest', {
+            deletes: [{ entityType: 'entry', id: 'entry-1' }],
+        });
+
+        expect(await repository.getLive('guest', 'entry_value', 'cell-11')).toBeNull();
+        expect(await repository.getLive('guest', 'entry_value', 'cell-12')).toBeNull();
+        expect(await repository.getLive('guest', 'entry_value', 'cell-21')).not.toBeNull();
+        expect(await repository.getLive('guest', 'entry', 'entry-2')).not.toBeNull();
+        expect(await repository.getLive('guest', 'column', 'column-1')).not.toBeNull();
+
+        await repository.apply('guest', {
+            deletes: [{ entityType: 'column', id: 'column-1' }],
+        });
+
+        expect(await repository.getLive('guest', 'entry_value', 'cell-21')).toBeNull();
+        expect(await repository.getLive('guest', 'entry', 'entry-2')).not.toBeNull();
+        expect(await repository.getLive('guest', 'column', 'column-2')).not.toBeNull();
+        expect((await repository.listOutbox('guest')).map((operation) => operation.entityId).sort())
+            .toEqual(['collection-1', 'column-2', 'entry-2']);
+    });
+
+    it('skips children already marked deleted locally during a cascade', async () => {
+        const databaseName = `mycollections-sync-test-${crypto.randomUUID()}`;
+        const repository = new SyncRepository(databaseName);
+        await repository.create('guest', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: { collectionId: 'collection-1', label: 'Name', position: 1 },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: createdAt },
+            },
+        ]);
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify(['guest', 'entry', 'entry-1']),
+            ownerId: 'guest',
+            entityType: 'entry',
+            id: 'entry-1',
+            serverRevision: 1,
+            deletedLocally: true,
+            fields: { collectionId: 'collection-1', createdAt: createdAt },
+        });
+
+        await repository.apply('guest', {
+            deletes: [{ entityType: 'collection', id: 'collection-1' }],
+        });
+
+        expect(await getRaw(
+            databaseName,
+            'entities',
+            JSON.stringify(['guest', 'column', 'column-1']),
+        )).toBeUndefined();
+        expect(await getRaw(
+            databaseName,
+            'entities',
+            JSON.stringify(['guest', 'entry', 'entry-1']),
+        )).toMatchObject({ deletedLocally: true });
+        expect((await repository.listOutbox('guest')).map((operation) => operation.entityId))
+            .toEqual(['entry-1']);
     });
 
     it('leaves no entity or outbox operation behind when the apply transaction aborts', async () => {

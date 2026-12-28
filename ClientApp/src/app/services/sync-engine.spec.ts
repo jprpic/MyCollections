@@ -387,6 +387,52 @@ describe('SyncEngine', () => {
         });
     });
 
+    it('sends a collection immediately when its optional bundle parent is missing', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [
+            collectionEntity('collection-1', 'missing-bundle'),
+        ]);
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.requests.map((request) => request.entityType)).toEqual(['collection']);
+        expect(rpc.requests[0].entityId).toBe('collection-1');
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('defers a collection while its live optional bundle parent is unacknowledged', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [
+            bundleEntity('bundle-1'),
+            collectionEntity('collection-1', 'bundle-1'),
+        ]);
+        let failBundle = true;
+        rpc.handler = (request) => {
+            if (request.entityType === 'bundle' && failBundle) throw new Error('network');
+            return createdResult(request);
+        };
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.requests.map((request) => request.entityType)).toEqual(['bundle']);
+        expect(await repository.getLive('account-a', 'collection', 'collection-1')).not.toBeNull();
+        expect(await repository.listOutbox('account-a'))
+            .toEqual(expect.arrayContaining([
+                expect.objectContaining({ entityType: 'collection', submitted: false }),
+                expect.objectContaining({ entityType: 'bundle', failed: true }),
+            ]));
+
+        failBundle = false;
+        await engine.requestSync('account-a');
+
+        expect(rpc.requests.map((request) => request.entityType)).toEqual([
+            'bundle',
+            'bundle',
+            'collection',
+        ]);
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
     it('coalesces overlapping requestSync calls into one queued follow-up round', async () => {
         const { repository, engine, rpc } = configure();
         await repository.create('account-a', [bundleEntity('bundle-1')]);
