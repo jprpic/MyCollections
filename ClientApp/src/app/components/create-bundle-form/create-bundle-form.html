@@ -1,0 +1,55 @@
+<div class="modal-backdrop">
+    <section
+        class="create-bundle-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-bundle-title"
+    >
+        <h2 id="create-bundle-title">New bundle</h2>
+
+        <form class="create-bundle-form" novalidate (submit)="submit($event)">
+            <label class="form-field" for="create-bundle-name">
+                Name
+                <input
+                    #nameInput
+                    id="create-bundle-name"
+                    type="text"
+                    name="name"
+                    autocomplete="off"
+                    required
+                    [value]="name()"
+                    [attr.aria-invalid]="nameError() ? 'true' : null"
+                    [attr.aria-describedby]="nameError() ? 'create-bundle-name-error' : null"
+                    (input)="onNameInput($any($event.target).value)"
+                >
+            </label>
+            @if (nameError(); as message) {
+                <p id="create-bundle-name-error" class="field-message" role="status">{{ message }}</p>
+            }
+
+            <label class="form-field" for="create-bundle-description">
+                Description <span class="optional-label">(optional)</span>
+                <textarea
+                    id="create-bundle-description"
+                    name="description"
+                    rows="2"
+                    [value]="description()"
+                    (input)="description.set($any($event.target).value)"
+                ></textarea>
+            </label>
+
+            @if (submitError(); as message) {
+                <p class="form-error" role="alert">{{ message }}</p>
+            }
+
+            <div class="form-actions">
+                <button type="button" class="cancel-button" [disabled]="submitting()" (click)="cancel()">
+                    Cancel
+                </button>
+                <button type="submit" class="create-submit-button" [disabled]="submitting()">
+                    {{ submitting() ? 'Creating…' : 'Create' }}
+                </button>
+            </div>
+        </form>
+    </section>
+</div>

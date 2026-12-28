@@ -27,6 +27,11 @@
     color: var(--text);
 }
 
+.create-collection-embedded {
+    display: block;
+    color: var(--text);
+}
+
 h2 {
     margin: 0 0 18px;
     font-size: 1.35rem;

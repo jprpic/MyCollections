@@ -21,6 +21,61 @@ export interface Collection {
     createdAt: string;
 }
 
+export interface Bundle {
+    id: string;
+    name: string;
+    description: string | null;
+    visibility: CollectionVisibility;
+    createdAt: string;
+}
+
+export interface BundleSummary {
+    bundle: Bundle;
+    memberCount: number;
+}
+
+/** A bundle with its live member collections in tab order. */
+export interface BundleDetails {
+    bundle: Bundle;
+    collections: Collection[];
+}
+
+export type HomeItem =
+    | { kind: 'collection'; collection: Collection }
+    | { kind: 'bundle'; bundle: BundleSummary };
+
+export interface CreateBundleInput {
+    name: string;
+    description?: string | null;
+}
+
+export type CreateBundleResult =
+    | { status: 'created'; bundle: Bundle }
+    | { status: 'invalid-name' };
+
+export interface UpdateBundleInput {
+    name: string;
+    description?: string | null;
+}
+
+export type UpdateBundleResult =
+    | { status: 'saved'; bundle: Bundle }
+    | { status: 'invalid-name' }
+    | { status: 'not-found' };
+
+export type DeleteBundleResult = { status: 'deleted' } | { status: 'not-found' };
+
+export type AddCollectionToBundleResult =
+    | { status: 'added'; collection: Collection }
+    | { status: 'bundle-not-found' }
+    | { status: 'collection-not-found' }
+    | { status: 'already-in-bundle' };
+
+export type RemoveCollectionFromBundleResult =
+    | { status: 'removed'; collection: Collection }
+    | { status: 'bundle-not-found' }
+    | { status: 'not-a-member' };
+
 export interface Column {
     id: string;
     collectionId: string;
@@ -41,11 +96,14 @@ export interface CreateCollectionInput {
     description?: string | null;
     /** Omitted preset means the Empty preset. */
     preset?: PresetId;
+    /** When set, the collection is created as the bundle's last tab. */
+    bundleId?: string | null;
 }
 
 export type CreateCollectionResult =
     | { status: 'created'; collection: Collection }
-    | { status: 'invalid-name' };
+    | { status: 'invalid-name' }
+    | { status: 'bundle-not-found' };
 
 export type CellValue = string | number | boolean;
 

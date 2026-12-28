@@ -5,6 +5,8 @@ import { provideRouter, Router, RouterOutlet } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    Bundle,
+    BundleDetails,
     CellValues,
     CollectionDetails,
     Column,
@@ -15,6 +17,7 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { BundlePageComponent } from '../bundle-page/bundle-page';
 import { CollectionPageComponent } from './collection-page';
 
 @Component({
@@ -82,6 +85,7 @@ function entryRow(
 describe('CollectionPageComponent', () => {
     let library: {
         getCollection: ReturnType<typeof vi.fn<(id: string) => Promise<CollectionDetails | null>>>;
+        getBundle: ReturnType<typeof vi.fn<(bundleId: string) => Promise<BundleDetails | null>>>;
         listCollections: ReturnType<typeof vi.fn>;
         createCollection: ReturnType<typeof vi.fn>;
         listEntries: ReturnType<typeof vi.fn<(collectionId: string) => Promise<EntryRow[]>>>;
@@ -91,6 +95,15 @@ describe('CollectionPageComponent', () => {
         updateCollection: ReturnType<typeof vi.fn>;
         deleteCollection: ReturnType<typeof vi.fn>;
         updateColumn: ReturnType<typeof vi.fn>;
+        createColumn: ReturnType<typeof vi.fn>;
+        deleteColumn: ReturnType<typeof vi.fn>;
+        reorderColumn: ReturnType<typeof vi.fn>;
+        updateBundle: ReturnType<typeof vi.fn>;
+        deleteBundle: ReturnType<typeof vi.fn>;
+        removeCollectionFromBundle: ReturnType<typeof vi.fn>;
+        createBundle: ReturnType<typeof vi.fn>;
+        listStandaloneCollections: ReturnType<typeof vi.fn>;
+        addCollectionToBundle: ReturnType<typeof vi.fn>;
     };
     let isWide: WritableSignal<boolean>;
 
@@ -98,6 +111,7 @@ describe('CollectionPageComponent', () => {
         TestBed.resetTestingModule();
         library = {
             getCollection: vi.fn(async () => null),
+            getBundle: vi.fn(async () => null),
             listCollections: vi.fn(async () => []),
             createCollection: vi.fn(),
             listEntries: vi.fn(async () => []),
@@ -107,6 +121,15 @@ describe('CollectionPageComponent', () => {
             updateCollection: vi.fn(async () => ({ status: 'not-found' })),
             deleteCollection: vi.fn(async () => ({ status: 'not-found' })),
             updateColumn: vi.fn(async () => ({ status: 'not-found' })),
+            createColumn: vi.fn(async () => ({ status: 'invalid-label' })),
+            deleteColumn: vi.fn(async () => ({ status: 'not-found' })),
+            reorderColumn: vi.fn(async () => ({ status: 'not-found' })),
+            updateBundle: vi.fn(async () => ({ status: 'not-found' })),
+            deleteBundle: vi.fn(async () => ({ status: 'not-found' })),
+            removeCollectionFromBundle: vi.fn(async () => ({ status: 'not-a-member' })),
+            createBundle: vi.fn(async () => ({ status: 'invalid-name' })),
+            listStandaloneCollections: vi.fn(async () => []),
+            addCollectionToBundle: vi.fn(async () => ({ status: 'bundle-not-found' })),
         };
         isWide = signal(false);
         await TestBed.configureTestingModule({
@@ -115,6 +138,15 @@ describe('CollectionPageComponent', () => {
                 provideRouter([
                     { path: '', component: TestHomeRouteComponent },
                     { path: 'collections/:collectionId', component: CollectionPageComponent },
+                    {
+                        path: 'bundles/:bundleId/collections/:collectionId',
+                        component: BundlePageComponent,
+                    },
+                    {
+                        path: 'bundles/:bundleId',
+                        pathMatch: 'full',
+                        component: BundlePageComponent,
+                    },
                 ]),
                 { provide: LibraryService, useValue: library },
                 { provide: LayoutService, useValue: { isWide } },
@@ -123,8 +155,11 @@ describe('CollectionPageComponent', () => {
     });
 
     async function settle(fixture: ComponentFixture<TestHostComponent>): Promise<void> {
-        await fixture.whenStable();
-        fixture.detectChanges();
+        for (let round = 0; round < 2; round++) {
+            await fixture.whenStable();
+            fixture.detectChanges();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        }
         await fixture.whenStable();
         fixture.detectChanges();
     }
@@ -1097,5 +1132,87 @@ describe('CollectionPageComponent', () => {
         expect(filterInput(host, 'Name').value).toBe('dark');
         expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
         expect(visibleRowNames(host)).toEqual(['Dark Side']);
+    });
+
+    function bundledDetails(collectionId: string, name: string, position: number): CollectionDetails {
+        const details = collectionDetails(collectionId, name);
+        return {
+            ...details,
+            collection: { ...details.collection, bundleId: 'bundle-1', bundlePosition: position },
+        };
+    }
+
+    function bundleDetails(): BundleDetails {
+        const bundle: Bundle = {
+            id: 'bundle-1',
+            name: 'Records',
+            description: 'My vinyls',
+            visibility: 'private',
+            createdAt: '2026-12-27T10:00:00.000Z',
+        };
+        return {
+            bundle,
+            collections: [
+                bundledDetails('collection-1', 'Vinyls', 1).collection,
+                bundledDetails('collection-2', 'Wishlist', 2).collection,
+            ],
+        };
+    }
+
+    it('redirects a bundled collection opened directly to the short bundle route with tabs visible', async () => {
+        const first = bundledDetails('collection-1', 'Vinyls', 1);
+        const second = bundledDetails('collection-2', 'Wishlist', 2);
+        library.getBundle.mockResolvedValue(bundleDetails());
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-1' ? first : second,
+        );
+        const router = TestBed.inject(Router);
+        const navigateSpy = vi.spyOn(router, 'navigate');
+
+        const { host } = await renderAt('/collections/collection-1');
+
+        expect(navigateSpy).toHaveBeenCalledWith(['/bundles', 'bundle-1'], { replaceUrl: true });
+        expect(router.url).toBe('/bundles/bundle-1');
+        expect(Array.from(host.querySelectorAll('.bundle-tab'))
+            .map((tab) => tab.textContent?.trim()))
+            .toEqual(['Vinyls', 'Wishlist']);
+        expect(host.querySelector('.bundle-tab.active')?.textContent?.trim()).toBe('Vinyls');
+        expect(host.querySelector('app-collection-view .collection-name')?.textContent)
+            .toContain('Vinyls');
+    });
+
+    it('redirects a non-first bundled collection to the long bundle route with that tab active', async () => {
+        const first = bundledDetails('collection-1', 'Vinyls', 1);
+        const second = bundledDetails('collection-2', 'Wishlist', 2);
+        library.getBundle.mockResolvedValue(bundleDetails());
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-1' ? first : second,
+        );
+        const router = TestBed.inject(Router);
+        const navigateSpy = vi.spyOn(router, 'navigate');
+
+        const { host } = await renderAt('/collections/collection-2');
+
+        expect(navigateSpy).toHaveBeenCalledWith(
+            ['/bundles', 'bundle-1', 'collections', 'collection-2'],
+            { replaceUrl: true },
+        );
+        expect(router.url).toBe('/bundles/bundle-1/collections/collection-2');
+        expect(host.querySelector('.bundle-tab.active')?.textContent?.trim()).toBe('Wishlist');
+        expect(host.querySelector('app-collection-view .collection-name')?.textContent)
+            .toContain('Wishlist');
+    });
+
+    it('renders a bundled collection standalone when its bundle is missing', async () => {
+        const details = bundledDetails('collection-1', 'Vinyls', 1);
+        library.getBundle.mockResolvedValue(null);
+        library.getCollection.mockResolvedValue(details);
+
+        const { host, router } = await renderAt('/collections/collection-1');
+
+        expect(router.url).toBe('/collections/collection-1');
+        expect(host.querySelector('.bundle-tabs')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
+        expect(host.querySelector('.back-link')).not.toBeNull();
     });
 });

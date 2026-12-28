@@ -4,7 +4,15 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { Collection, CreateCollectionInput, CreateCollectionResult } from '../../models/library.model';
+import {
+    Bundle,
+    BundleSummary,
+    Collection,
+    CreateBundleInput,
+    CreateBundleResult,
+    CreateCollectionInput,
+    CreateCollectionResult,
+} from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { HomePageComponent } from './home-page';
 
@@ -15,11 +23,19 @@ import { HomePageComponent } from './home-page';
 })
 class TestCollectionRouteComponent {}
 
+@Component({
+    selector: 'app-test-bundle-route',
+    standalone: true,
+    template: '<p class="test-bundle-route">Bundle</p>',
+})
+class TestBundleRouteComponent {}
+
 describe('HomePageComponent', () => {
     let library: {
-        listCollections: ReturnType<typeof vi.fn<() => Promise<Collection[]>>>;
+        listStandaloneCollections: ReturnType<typeof vi.fn<() => Promise<Collection[]>>>;
+        listBundles: ReturnType<typeof vi.fn<() => Promise<BundleSummary[]>>>;
         createCollection: ReturnType<typeof vi.fn<(input: CreateCollectionInput) => Promise<CreateCollectionResult>>>;
-        getCollection: ReturnType<typeof vi.fn>;
+        createBundle: ReturnType<typeof vi.fn<(input: CreateBundleInput) => Promise<CreateBundleResult>>>;
     };
 
     const newerCollection: Collection = {
@@ -40,13 +56,28 @@ describe('HomePageComponent', () => {
         bundlePosition: null,
         createdAt: '2026-12-27T10:00:00.000Z',
     };
+    const olderBundle: Bundle = {
+        id: 'bundle-1',
+        name: 'Records',
+        description: null,
+        visibility: 'private',
+        createdAt: '2026-12-27T10:00:00.000Z',
+    };
+    const newerBundle: Bundle = {
+        id: 'bundle-2',
+        name: 'Vinyl collection',
+        description: 'Owned and wanted',
+        visibility: 'private',
+        createdAt: '2026-12-27T12:00:00.000Z',
+    };
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
         library = {
-            listCollections: vi.fn(async () => []),
+            listStandaloneCollections: vi.fn(async () => []),
+            listBundles: vi.fn(async () => []),
             createCollection: vi.fn(async () => ({ status: 'invalid-name' })),
-            getCollection: vi.fn(async () => null),
+            createBundle: vi.fn(async () => ({ status: 'invalid-name' })),
         };
         await TestBed.configureTestingModule({
             imports: [HomePageComponent],
@@ -54,6 +85,7 @@ describe('HomePageComponent', () => {
                 provideRouter([
                     { path: '', component: TestCollectionRouteComponent },
                     { path: 'collections/:collectionId', component: TestCollectionRouteComponent },
+                    { path: 'bundles/:bundleId', component: TestBundleRouteComponent },
                 ]),
                 { provide: LibraryService, useValue: library },
             ],
@@ -63,14 +95,25 @@ describe('HomePageComponent', () => {
     async function renderHome(): Promise<{ fixture: ComponentFixture<HomePageComponent>; host: HTMLElement }> {
         const fixture = TestBed.createComponent(HomePageComponent);
         fixture.detectChanges();
-        await fixture.whenStable();
+        const host = fixture.nativeElement as HTMLElement;
+        await vi.waitFor(() => {
+            expect(host.querySelector('.home-loading')).toBeNull();
+        });
         fixture.detectChanges();
-        return { fixture, host: fixture.nativeElement as HTMLElement };
+        return { fixture, host };
     }
 
     async function openCreateForm(
         fixture: ComponentFixture<HomePageComponent>,
         host: HTMLElement,
+    ): Promise<void> {
+        await openCreateChoice(fixture, host, 'Collection');
+    }
+
+    async function openCreateChoice(
+        fixture: ComponentFixture<HomePageComponent>,
+        host: HTMLElement,
+        choiceLabel: 'Collection' | 'Bundle',
     ): Promise<void> {
         const createNew = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
             .find((button) => button.textContent?.includes('Create new...'));
@@ -79,12 +122,19 @@ describe('HomePageComponent', () => {
         fixture.detectChanges();
 
         const choice = Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
-            .find((button) => button.textContent?.trim() === 'Collection');
+            .find((button) => button.textContent?.trim() === choiceLabel);
         expect(choice).toBeTruthy();
         choice!.click();
         fixture.detectChanges();
         await fixture.whenStable();
         fixture.detectChanges();
+    }
+
+    async function openCreateBundleForm(
+        fixture: ComponentFixture<HomePageComponent>,
+        host: HTMLElement,
+    ): Promise<void> {
+        await openCreateChoice(fixture, host, 'Bundle');
     }
 
     function typeInto(
@@ -98,7 +148,7 @@ describe('HomePageComponent', () => {
     }
 
     it('renders collections with name and description, omitting a missing description', async () => {
-        library.listCollections.mockResolvedValue([newerCollection, olderCollection]);
+        library.listStandaloneCollections.mockResolvedValue([newerCollection, olderCollection]);
         const { host } = await renderHome();
 
         const cards = Array.from(host.querySelectorAll<HTMLAnchorElement>('.collection-card'));
@@ -110,7 +160,7 @@ describe('HomePageComponent', () => {
         expect(cards[1].querySelector('.collection-card-description')).toBeNull();
     });
 
-    it('shows the first-run empty state explaining how to create the first collection', async () => {
+    it('shows the first-run empty state explaining how to create the first collection or a bundle', async () => {
         const { host } = await renderHome();
 
         const empty = host.querySelector('.home-empty');
@@ -118,7 +168,9 @@ describe('HomePageComponent', () => {
         expect(empty?.textContent).toContain('No collections yet');
         expect(empty?.textContent).toContain('Create new...');
         expect(empty?.textContent).toContain('first collection');
+        expect(empty?.textContent?.toLowerCase()).toContain('bundle');
         expect(host.querySelector('.collection-card')).toBeNull();
+        expect(host.querySelector('.bundle-card')).toBeNull();
     });
 
     it('offers Collection from Create new... and opens the create form focused on the name', async () => {
@@ -275,9 +327,170 @@ describe('HomePageComponent', () => {
     });
 
     it('shows a quiet error when collections cannot be loaded', async () => {
-        library.listCollections.mockRejectedValue(new Error('read failed'));
+        library.listStandaloneCollections.mockRejectedValue(new Error('read failed'));
         const { host } = await renderHome();
 
         expect(host.querySelector('.home-error')?.textContent).toContain('Could not load');
+    });
+
+    it('offers Collection and Bundle from Create new...', async () => {
+        const { fixture, host } = await renderHome();
+
+        const createNew = host.querySelector<HTMLButtonElement>('.create-new-button')!;
+        createNew.click();
+        fixture.detectChanges();
+
+        const choices = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+            .map((button) => button.textContent?.trim());
+        expect(choices).toEqual(['Collection', 'Bundle']);
+    });
+
+    it('opens the create bundle form focused on the name with an optional description', async () => {
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        const dialog = host.querySelector('[role="dialog"]');
+        expect(dialog).not.toBeNull();
+        expect(dialog?.getAttribute('aria-modal')).toBe('true');
+        expect(dialog?.getAttribute('aria-labelledby')).toBe('create-bundle-title');
+        expect(host.querySelector('#create-bundle-title')?.textContent).toContain('New bundle');
+        const nameInput = host.querySelector<HTMLInputElement>('#create-bundle-name');
+        expect(nameInput).not.toBeNull();
+        expect(host.querySelector('#create-bundle-description')).not.toBeNull();
+        expect(host.querySelector('label[for="create-bundle-name"]')?.textContent).toContain('Name');
+        expect(host.querySelector('label[for="create-bundle-description"]')?.textContent)
+            .toContain('Description');
+        expect(document.activeElement).toBe(nameInput);
+    });
+
+    it('refuses a blank bundle name with a quiet message and emits nothing', async () => {
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, '   ');
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+
+        expect(library.createBundle).not.toHaveBeenCalled();
+        expect(host.querySelector('#create-bundle-name-error')?.textContent).toContain('name');
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('creates a bundle and navigates to its bundle route', async () => {
+        library.createBundle.mockResolvedValue({
+            status: 'created',
+            bundle: newerBundle,
+        });
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, '  Vinyl collection  ');
+        typeInto(
+            fixture,
+            host.querySelector<HTMLTextAreaElement>('#create-bundle-description')!,
+            '  Owned and wanted  ',
+        );
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(library.createBundle).toHaveBeenCalledWith({
+            name: 'Vinyl collection',
+            description: 'Owned and wanted',
+        });
+        await vi.waitFor(() => {
+            expect(TestBed.inject(Router).url).toBe('/bundles/bundle-2');
+        });
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('creates a bundle with no description as null', async () => {
+        library.createBundle.mockResolvedValue({ status: 'created', bundle: olderBundle });
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, 'Records');
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(library.createBundle).toHaveBeenCalledWith({
+            name: 'Records',
+            description: null,
+        });
+        await vi.waitFor(() => {
+            expect(TestBed.inject(Router).url).toBe('/bundles/bundle-1');
+        });
+    });
+
+    it('keeps the bundle form open with a quiet error when saving the bundle fails', async () => {
+        library.createBundle.mockRejectedValue(new Error('storage failed'));
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, 'Records');
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(host.querySelector('.form-error')?.textContent).toContain('Could not save');
+        expect(TestBed.inject(Router).url).toBe('/');
+    });
+
+    it('stays on the bundle form when the library rejects the name as invalid', async () => {
+        library.createBundle.mockResolvedValue({ status: 'invalid-name' });
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-bundle-name')!, 'Records');
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(host.querySelector('.form-error')?.textContent).toContain('name');
+    });
+
+    it('closes the bundle form on Escape without writing', async () => {
+        const { fixture, host } = await renderHome();
+        await openCreateBundleForm(fixture, host);
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
+        expect(library.createBundle).not.toHaveBeenCalled();
+    });
+
+    it('lists standalone collections and bundles interleaved newest first with member counts', async () => {
+        library.listStandaloneCollections.mockResolvedValue([newerCollection, olderCollection]);
+        library.listBundles.mockResolvedValue([
+            { bundle: olderBundle, memberCount: 1 },
+            { bundle: newerBundle, memberCount: 2 },
+        ]);
+        const { host } = await renderHome();
+
+        const items = Array.from(host.querySelectorAll<HTMLElement>('.collection-list-item'));
+        expect(items.map((item) => item.querySelector('.collection-card-name, .bundle-card-name')?.textContent?.trim()))
+            .toEqual(['Vinyl collection', 'Vinyls', 'Records', 'Books']);
+
+        const bundleCards = Array.from(host.querySelectorAll<HTMLAnchorElement>('.bundle-card'));
+        expect(bundleCards).toHaveLength(2);
+        expect(bundleCards[0].getAttribute('href')).toContain('/bundles/bundle-2');
+        expect(bundleCards[0].querySelector('.bundle-card-description')?.textContent)
+            .toContain('Owned and wanted');
+        expect(bundleCards[0].querySelector('.bundle-member-count')?.textContent?.trim())
+            .toBe('2 collections');
+        expect(bundleCards[1].getAttribute('href')).toContain('/bundles/bundle-1');
+        expect(bundleCards[1].querySelector('.bundle-card-description')).toBeNull();
+        expect(bundleCards[1].querySelector('.bundle-member-count')?.textContent?.trim())
+            .toBe('1 collection');
+
+        const collectionCards = Array.from(host.querySelectorAll<HTMLAnchorElement>('.collection-card'));
+        expect(collectionCards.map((card) => card.getAttribute('href'))).toEqual([
+            '/collections/collection-2',
+            '/collections/collection-1',
+        ]);
     });
 });

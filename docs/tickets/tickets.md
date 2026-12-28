@@ -111,19 +111,21 @@ Design: [Start from presets: Vinyls](./presets-vinyls-implementation-design.md)
 
 ## Bundles and tabs
 
+Design: [Bundles and tabs](./bundles-and-tabs-implementation-design.md)
+
 **Why:** A vinyl collector groups a Vinyls list and a Wishlist list into one thing, and switches between them like worksheet tabs.
 
 **What to build:** "Create new..." on the home screen now offers Bundle as well as Collection. Creating a bundle takes a name (required) and optional description. The home screen lists bundles alongside collections, newest first, with the member count. The bundle view shows the bundle's tabs across the top, ordered by when each collection was added, with the active tab reflected in the address; opening a collection that belongs to a bundle redirects to its bundle route so the tabs are visible, and an unknown tab id falls back to the first tab. Switching tabs updates the URL and resets the collection's sort/filter. Bundle settings edits the bundle's name and description, lists its member collections with a remove action (the removed collection becomes standalone again), offers "Add collection" to create a new collection in the bundle or pick an existing standalone collection, and deletes the bundle behind a confirmation stating its collections stay as standalone collections. A collection belongs to at most one bundle; deleting a collection removes its tab.
 
 **Blocked by:** Entries in the row form
 
-- [ ] "Create new..." offers Collection or Bundle; creating a bundle takes a name and optional description.
-- [ ] The home screen lists bundles newest first with their member count.
-- [ ] The bundle view renders tabs across the top in addition order; the active tab is in the URL and reload keeps it; an unknown tab falls back to the first; switching tabs resets sort/filter.
-- [ ] Opening a bundled collection redirects to the bundle route with its tab active.
-- [ ] Bundle settings edits name and description, removes a member to standalone, adds a new or an existing standalone collection, and deletes the bundle behind a confirmation that its collections stay standalone.
-- [ ] A collection can be in only one bundle; deleting a collection removes its tab.
-- [ ] Rendered tests cover tab switching and URL state, fallback, redirect, settings membership edits, and bundle deletion leaving collections standalone.
+- [x] "Create new..." offers Collection or Bundle; creating a bundle takes a name and optional description.
+- [x] The home screen lists bundles newest first with their member count.
+- [x] The bundle view renders tabs across the top in addition order; the active tab is in the URL and reload keeps it; an unknown tab falls back to the first; switching tabs resets sort/filter.
+- [x] Opening a bundled collection redirects to the bundle route with its tab active.
+- [x] Bundle settings edits name and description, removes a member to standalone, adds a new or an existing standalone collection, and deletes the bundle behind a confirmation that its collections stay standalone.
+- [x] A collection can be in only one bundle; deleting a collection removes its tab.
+- [x] Rendered tests cover tab switching and URL state, fallback, redirect, settings membership edits, and bundle deletion leaving collections standalone.
 
 ## Print view: collection and bundle export
 

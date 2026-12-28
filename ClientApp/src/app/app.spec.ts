@@ -12,17 +12,23 @@ import { LibraryService } from './services/library.service';
 
 describe('App', () => {
     let library: {
-        listCollections: ReturnType<typeof vi.fn>;
+        listStandaloneCollections: ReturnType<typeof vi.fn>;
+        listBundles: ReturnType<typeof vi.fn>;
         getCollection: ReturnType<typeof vi.fn>;
         createCollection: ReturnType<typeof vi.fn>;
+        createBundle: ReturnType<typeof vi.fn>;
+        getBundle: ReturnType<typeof vi.fn>;
     };
     let updates: { reloadApp: ReturnType<typeof vi.fn> };
 
     beforeEach(async () => {
         library = {
-            listCollections: vi.fn(async () => []),
+            listStandaloneCollections: vi.fn(async () => []),
+            listBundles: vi.fn(async () => []),
             getCollection: vi.fn(async () => null),
             createCollection: vi.fn(),
+            createBundle: vi.fn(),
+            getBundle: vi.fn(async () => null),
         };
         updates = {
             reloadApp: vi.fn(async () => undefined),

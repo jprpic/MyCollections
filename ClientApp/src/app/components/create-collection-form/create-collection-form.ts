@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
     AfterViewInit,
     Component,
@@ -24,12 +25,14 @@ export interface CreateCollectionValues {
 @Component({
     selector: 'app-create-collection-form',
     standalone: true,
+    imports: [NgTemplateOutlet],
     templateUrl: './create-collection-form.html',
     styleUrl: './create-collection-form.css',
 })
 export class CreateCollectionFormComponent implements AfterViewInit {
     readonly submitting = input(false);
     readonly submitError = input('');
+    readonly embedded = input(false);
     readonly submitted = output<CreateCollectionValues>();
     readonly cancelled = output<void>();
     protected readonly name = signal('');
@@ -76,6 +79,7 @@ export class CreateCollectionFormComponent implements AfterViewInit {
 
     @HostListener('document:keydown.escape')
     protected onEscape(): void {
+        if (this.embedded()) return;
         this.cancel();
     }
 }

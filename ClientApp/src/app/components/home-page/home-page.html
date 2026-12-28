@@ -21,6 +21,14 @@
                     >
                         Collection
                     </button>
+                    <button
+                        type="button"
+                        role="menuitem"
+                        class="create-choice-bundle"
+                        (click)="chooseBundle()"
+                    >
+                        Bundle
+                    </button>
                 </div>
             }
         </div>
@@ -30,32 +38,49 @@
         <p class="home-error" role="alert">{{ message }}</p>
     } @else if (!loaded()) {
         <div class="home-loading" aria-hidden="true"></div>
-    } @else if (collections().length === 0) {
+    } @else if (items().length === 0) {
         <div class="home-empty">
             <p class="home-empty-title">No collections yet</p>
-            <p>Choose <strong>Create new...</strong> to make your first collection.</p>
+            <p>Choose <strong>Create new...</strong> to make your first collection or a bundle.</p>
         </div>
     } @else {
         <ul class="collection-list">
-            @for (collection of collections(); track collection.id) {
+            @for (item of items(); track itemKey(item)) {
                 <li class="collection-list-item">
-                    <a class="collection-card" [routerLink]="['/collections', collection.id]">
-                        <span class="collection-card-name">{{ collection.name }}</span>
-                        @if (collection.description) {
-                            <span class="collection-card-description">{{ collection.description }}</span>
-                        }
-                    </a>
+                    @if (item.kind === 'collection') {
+                        <a class="collection-card" [routerLink]="['/collections', item.collection.id]">
+                            <span class="collection-card-name">{{ item.collection.name }}</span>
+                            @if (item.collection.description) {
+                                <span class="collection-card-description">{{ item.collection.description }}</span>
+                            }
+                        </a>
+                    } @else {
+                        <a class="bundle-card" [routerLink]="['/bundles', item.bundle.bundle.id]">
+                            <span class="bundle-card-name">{{ item.bundle.bundle.name }}</span>
+                            @if (item.bundle.bundle.description) {
+                                <span class="bundle-card-description">{{ item.bundle.bundle.description }}</span>
+                            }
+                            <span class="bundle-member-count">{{ memberCountLabel(item.bundle.memberCount) }}</span>
+                        </a>
+                    }
                 </li>
             }
         </ul>
     }
 
-    @if (createOpen()) {
+    @if (createMode() === 'collection') {
         <app-create-collection-form
             [submitting]="creating()"
             [submitError]="createError()"
             (submitted)="createCollection($event)"
             (cancelled)="closeCreateForm()"
         ></app-create-collection-form>
+    } @else if (createMode() === 'bundle') {
+        <app-create-bundle-form
+            [submitting]="creating()"
+            [submitError]="createError()"
+            (submitted)="createBundle($event)"
+            (cancelled)="closeCreateForm()"
+        ></app-create-bundle-form>
     }
 </section>

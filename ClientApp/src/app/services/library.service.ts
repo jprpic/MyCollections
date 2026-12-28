@@ -1,6 +1,10 @@
 import { Injectable, inject } from '@angular/core';
 
 import {
+    AddCollectionToBundleResult,
+    Bundle,
+    BundleDetails,
+    BundleSummary,
     CellValues,
     Collection,
     CollectionDetails,
@@ -8,23 +12,30 @@ import {
     ColumnCreateDataType,
     ColumnDataType,
     ColumnEnumValue,
+    CreateBundleInput,
+    CreateBundleResult,
     CreateCollectionInput,
     CreateCollectionResult,
     CreateColumnInput,
     CreateColumnResult,
     CreateEntryResult,
+    DeleteBundleResult,
     DeleteCollectionResult,
     DeleteColumnResult,
     DeleteEntryResult,
     Entry,
     EntryRow,
+    RemoveCollectionFromBundleResult,
     ReorderColumnResult,
+    UpdateBundleInput,
+    UpdateBundleResult,
     UpdateCollectionInput,
     UpdateCollectionResult,
     UpdateColumnInput,
     UpdateColumnResult,
     UpdateEntryResult,
 } from '../models/library.model';
+import { nextBundlePosition, orderBundleMembers } from '../utils/bundle.utils';
 import { cellValueId } from '../utils/cell-id.utils';
 import {
     COLUMN_CREATE_TYPES,
@@ -79,6 +90,16 @@ function mapCollection(record: EntityRecord): Collection {
         bundlePosition: typeof record.fields['bundlePosition'] === 'number'
             ? record.fields['bundlePosition']
             : null,
+        createdAt: asString(record.fields['createdAt']),
+    };
+}
+
+function mapBundle(record: EntityRecord): Bundle {
+    return {
+        id: record.id,
+        name: asString(record.fields['name']),
+        description: asNullableString(record.fields['description']),
+        visibility: record.fields['visibility'] === 'public' ? 'public' : 'private',
         createdAt: asString(record.fields['createdAt']),
     };
 }
@@ -145,10 +166,247 @@ export class LibraryService {
         };
     }
 
+    async listStandaloneCollections(): Promise<Collection[]> {
+        const collections = await this.listCollections();
+        return collections.filter((collection) => collection.bundleId === null);
+    }
+
+    async listBundles(): Promise<BundleSummary[]> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const [bundleRecords, collectionRecords] = await Promise.all([
+            this.repository.readLive(ownerId, 'bundle'),
+            this.repository.readLive(ownerId, 'collection'),
+        ]);
+        const memberCounts = new Map<string, number>();
+        for (const collection of collectionRecords.map(mapCollection)) {
+            if (!collection.bundleId) continue;
+            memberCounts.set(
+                collection.bundleId,
+                (memberCounts.get(collection.bundleId) ?? 0) + 1,
+            );
+        }
+        return bundleRecords
+            .map(mapBundle)
+            .sort((left, right) =>
+                compareStrings(right.createdAt, left.createdAt)
+                || compareStrings(left.id, right.id),
+            )
+            .map((bundle) => ({
+                bundle,
+                memberCount: memberCounts.get(bundle.id) ?? 0,
+            }));
+    }
+
+    async getBundle(bundleId: string): Promise<BundleDetails | null> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
+        if (!bundleRecord) return null;
+
+        const collectionRecords = await this.repository.readLive(ownerId, 'collection');
+        const collections = orderBundleMembers(
+            collectionRecords
+                .map(mapCollection)
+                .filter((collection) => collection.bundleId === bundleId),
+        );
+        return { bundle: mapBundle(bundleRecord), collections };
+    }
+
+    async createBundle(input: CreateBundleInput): Promise<CreateBundleResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const name = input.name.trim();
+        if (!name) return { status: 'invalid-name' };
+
+        const description = (input.description ?? '').trim() || null;
+        const createdAt = new Date().toISOString();
+        const bundleId = crypto.randomUUID();
+        const bundle: Bundle = {
+            id: bundleId,
+            name,
+            description,
+            visibility: 'private',
+            createdAt,
+        };
+        const fields = { name, description, visibility: 'private', createdAt };
+        await this.repository.create(ownerId, [
+            { entityType: 'bundle', id: bundleId, fields },
+        ]);
+        return { status: 'created', bundle };
+    }
+
+    async updateBundle(bundleId: string, input: UpdateBundleInput): Promise<UpdateBundleResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const name = input.name.trim();
+        if (!name) return { status: 'invalid-name' };
+
+        const record = await this.repository.getLive(ownerId, 'bundle', bundleId);
+        if (!record) return { status: 'not-found' };
+
+        const description = (input.description ?? '').trim() || null;
+        const currentName = asString(record.fields['name']);
+        const currentDescription = asNullableString(record.fields['description']);
+        const updatedFields = { ...record.fields };
+        const patches: EntityPatch[] = [];
+
+        if (name !== currentName) {
+            updatedFields['name'] = name;
+            patches.push({ entityType: 'bundle', id: bundleId, field: 'name', value: name });
+        }
+        if (description !== currentDescription) {
+            updatedFields['description'] = description;
+            patches.push({
+                entityType: 'bundle',
+                id: bundleId,
+                field: 'description',
+                value: description,
+            });
+        }
+
+        if (patches.length > 0) {
+            await this.repository.apply(ownerId, { patches });
+        }
+        return {
+            status: 'saved',
+            bundle: mapBundle({ ...record, fields: updatedFields }),
+        };
+    }
+
+    async deleteBundle(bundleId: string): Promise<DeleteBundleResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
+        if (!bundleRecord) return { status: 'not-found' };
+
+        const collectionRecords = await this.repository.readLive(ownerId, 'collection');
+        const members = collectionRecords
+            .map(mapCollection)
+            .filter((collection) => collection.bundleId === bundleId);
+        const patches: EntityPatch[] = [];
+        for (const member of members) {
+            patches.push({
+                entityType: 'collection',
+                id: member.id,
+                field: 'bundleId',
+                value: null,
+            });
+            if (member.bundlePosition !== null) {
+                patches.push({
+                    entityType: 'collection',
+                    id: member.id,
+                    field: 'bundlePosition',
+                    value: null,
+                });
+            }
+        }
+
+        await this.repository.apply(ownerId, {
+            patches,
+            deletes: [{ entityType: 'bundle', id: bundleId }],
+        });
+        return { status: 'deleted' };
+    }
+
+    async addCollectionToBundle(
+        bundleId: string,
+        collectionId: string,
+    ): Promise<AddCollectionToBundleResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
+        if (!bundleRecord) return { status: 'bundle-not-found' };
+
+        const collectionRecord = await this.repository.getLive(
+            ownerId,
+            'collection',
+            collectionId,
+        );
+        if (!collectionRecord) return { status: 'collection-not-found' };
+
+        const collection = mapCollection(collectionRecord);
+        if (collection.bundleId !== null) return { status: 'already-in-bundle' };
+
+        const collectionRecords = await this.repository.readLive(ownerId, 'collection');
+        const members = collectionRecords
+            .map(mapCollection)
+            .filter((member) => member.bundleId === bundleId);
+        const bundlePosition = nextBundlePosition(members);
+
+        await this.repository.apply(ownerId, {
+            patches: [
+                {
+                    entityType: 'collection',
+                    id: collectionId,
+                    field: 'bundleId',
+                    value: bundleId,
+                },
+                {
+                    entityType: 'collection',
+                    id: collectionId,
+                    field: 'bundlePosition',
+                    value: bundlePosition,
+                },
+            ],
+        });
+        return {
+            status: 'added',
+            collection: { ...collection, bundleId, bundlePosition },
+        };
+    }
+
+    async removeCollectionFromBundle(
+        bundleId: string,
+        collectionId: string,
+    ): Promise<RemoveCollectionFromBundleResult> {
+        const ownerId = this.ownerScope.activeOwnerId();
+        const bundleRecord = await this.repository.getLive(ownerId, 'bundle', bundleId);
+        if (!bundleRecord) return { status: 'bundle-not-found' };
+
+        const collectionRecord = await this.repository.getLive(
+            ownerId,
+            'collection',
+            collectionId,
+        );
+        if (!collectionRecord) return { status: 'not-a-member' };
+
+        const collection = mapCollection(collectionRecord);
+        if (collection.bundleId !== bundleId) return { status: 'not-a-member' };
+
+        const patches: EntityPatch[] = [{
+            entityType: 'collection',
+            id: collectionId,
+            field: 'bundleId',
+            value: null,
+        }];
+        if (collection.bundlePosition !== null) {
+            patches.push({
+                entityType: 'collection',
+                id: collectionId,
+                field: 'bundlePosition',
+                value: null,
+            });
+        }
+
+        await this.repository.apply(ownerId, { patches });
+        return {
+            status: 'removed',
+            collection: { ...collection, bundleId: null, bundlePosition: null },
+        };
+    }
+
     async createCollection(input: CreateCollectionInput): Promise<CreateCollectionResult> {
         const ownerId = this.ownerScope.activeOwnerId();
         const name = input.name.trim();
         if (!name) return { status: 'invalid-name' };
+
+        let bundleId: string | null = null;
+        let bundlePosition: number | null = null;
+        if (input.bundleId !== undefined && input.bundleId !== null) {
+            const bundleRecord = await this.repository.getLive(ownerId, 'bundle', input.bundleId);
+            if (!bundleRecord) return { status: 'bundle-not-found' };
+            bundleId = input.bundleId;
+            const memberRecords = await this.repository.readLive(ownerId, 'collection');
+            const members = memberRecords
+                .map(mapCollection)
+                .filter((member) => member.bundleId === bundleId);
+            bundlePosition = nextBundlePosition(members);
+        }
 
         const description = (input.description ?? '').trim() || null;
         const preset = getCollectionPreset(input.preset);
@@ -159,8 +417,8 @@ export class LibraryService {
             name,
             description,
             visibility: 'private',
-            bundleId: null,
-            bundlePosition: null,
+            bundleId,
+            bundlePosition,
             createdAt,
         };
 
@@ -172,8 +430,8 @@ export class LibraryService {
                     name,
                     description,
                     visibility: 'private',
-                    bundleId: null,
-                    bundlePosition: null,
+                    bundleId,
+                    bundlePosition,
                     createdAt,
                 },
             },

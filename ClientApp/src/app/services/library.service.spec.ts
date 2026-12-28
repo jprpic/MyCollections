@@ -1960,3 +1960,698 @@ describe('LibraryService presets', () => {
             .toEqual(['Name', 'Band', 'Condition', 'Notes']);
     });
 });
+
+describe('LibraryService bundles', () => {
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-27T10:00:00.000Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        TestBed.resetTestingModule();
+    });
+
+    async function markSubmitted(databaseName: string, operation: OutboxOperation): Promise<void> {
+        await putRaw<OutboxOperation>(databaseName, 'outbox', {
+            ...operation,
+            submitted: true,
+            operationId: 'ack-operation',
+        });
+    }
+
+    async function createBundleRecord(
+        repository: SyncRepository,
+        id: string,
+        createdAt: string,
+        name = `Bundle ${id}`,
+    ): Promise<void> {
+        await repository.create(GUEST_OWNER_ID, [{
+            entityType: 'bundle',
+            id,
+            fields: { name, description: null, visibility: 'private', createdAt },
+        }]);
+    }
+
+    async function createCollectionRecord(
+        repository: SyncRepository,
+        id: string,
+        fields: { createdAt: string; bundleId: string | null; bundlePosition: number | null },
+    ): Promise<void> {
+        await repository.create(GUEST_OWNER_ID, [{
+            entityType: 'collection',
+            id,
+            fields: {
+                name: `Collection ${id}`,
+                description: null,
+                visibility: 'private',
+                bundleId: fields.bundleId,
+                bundlePosition: fields.bundlePosition,
+                createdAt: fields.createdAt,
+            },
+        }]);
+    }
+
+    it('creates a bundle with trimmed fields and one bundle create operation', async () => {
+        const { repository, library } = configureLibrary();
+
+        const result = await library.createBundle({
+            name: '  Records  ',
+            description: '  Vinyls and wishlist  ',
+        });
+        expect(result.status).toBe('created');
+        if (result.status !== 'created') return;
+        expect(result.bundle).toMatchObject({
+            name: 'Records',
+            description: 'Vinyls and wishlist',
+            visibility: 'private',
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+        expect(result.bundle.id).toEqual(expect.any(String));
+
+        const records = await repository.readLive(GUEST_OWNER_ID, 'bundle');
+        expect(records).toHaveLength(1);
+        expect(records[0].fields).toEqual({
+            name: 'Records',
+            description: 'Vinyls and wishlist',
+            visibility: 'private',
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID, 'bundle');
+        expect(outbox).toHaveLength(1);
+        expect(outbox[0]).toMatchObject({
+            entityType: 'bundle',
+            entityId: result.bundle.id,
+            kind: 'create',
+            submitted: false,
+        });
+        expect(outbox[0].createFields).toEqual(records[0].fields);
+    });
+
+    it('refuses a blank bundle name and writes nothing', async () => {
+        const { repository, library } = configureLibrary();
+
+        expect(await library.createBundle({ name: '' })).toEqual({ status: 'invalid-name' });
+        expect(await library.createBundle({ name: '   ', description: 'x' }))
+            .toEqual({ status: 'invalid-name' });
+
+        expect(await repository.readLive(GUEST_OWNER_ID, 'bundle')).toEqual([]);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+
+    it('maps a blank or missing bundle description to null', async () => {
+        const { repository, library } = configureLibrary();
+
+        const blank = await library.createBundle({ name: 'Blank', description: '   ' });
+        const missing = await library.createBundle({ name: 'Missing' });
+        expect(blank.status).toBe('created');
+        expect(missing.status).toBe('created');
+        if (blank.status !== 'created' || missing.status !== 'created') return;
+        expect(blank.bundle.description).toBeNull();
+        expect(missing.bundle.description).toBeNull();
+
+        const records = await repository.readLive(GUEST_OWNER_ID, 'bundle');
+        expect(records.every((record) => record.fields['description'] === null)).toBe(true);
+    });
+
+    it('updateBundle patches only changed fields and skips no-ops', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records', description: 'Old' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        const renamed = await library.updateBundle(bundleId, {
+            name: '  Vinyls  ',
+            description: '  New description  ',
+        });
+        expect(renamed.status).toBe('saved');
+        if (renamed.status !== 'saved') return;
+        expect(renamed.bundle).toMatchObject({
+            id: bundleId,
+            name: 'Vinyls',
+            description: 'New description',
+            visibility: 'private',
+        });
+        const outboxAfterRename = await repository.listOutbox(GUEST_OWNER_ID);
+        const newOperations = outboxAfterRename.filter((operation) =>
+            !outboxBefore.some((previous) => previous.key === operation.key),
+        );
+        expect(newOperations
+            .map((operation) => `${operation.field}:${String(operation.value)}`)
+            .sort()).toEqual(['description:New description', 'name:Vinyls']);
+
+        const noop = await library.updateBundle(bundleId, {
+            name: 'Vinyls',
+            description: 'New description',
+        });
+        expect(noop.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterRename);
+
+        const descriptionOnly = await library.updateBundle(bundleId, {
+            name: 'Vinyls',
+            description: '   ',
+        });
+        expect(descriptionOnly.status).toBe('saved');
+        if (descriptionOnly.status !== 'saved') return;
+        expect(descriptionOnly.bundle.description).toBeNull();
+        const outboxAfterClear = await repository.listOutbox(GUEST_OWNER_ID);
+        const descriptionOperations = outboxAfterClear.filter((operation) =>
+            operation.entityType === 'bundle'
+            && operation.kind === 'patch'
+            && operation.field === 'description',
+        );
+        expect(descriptionOperations).toHaveLength(1);
+        expect(descriptionOperations[0]).toMatchObject({
+            entityType: 'bundle',
+            entityId: bundleId,
+            kind: 'patch',
+            field: 'description',
+            value: null,
+            version: 2,
+        });
+        expect(outboxAfterClear.some((operation) =>
+            operation.entityType === 'bundle'
+            && operation.field === 'name'
+            && operation.value === 'Vinyls',
+        )).toBe(true);
+    });
+
+    it('updateBundle rejects blank names and returns not-found for missing bundles', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.updateBundle(created.bundle.id, { name: '   ' }))
+            .toEqual({ status: 'invalid-name' });
+        expect(await library.updateBundle('missing', { name: 'Vinyls' }))
+            .toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('deleteBundle detaches members and removes an unsubmitted bundle in one transaction', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        const first = await library.createCollection({ name: 'Vinyls', bundleId });
+        const second = await library.createCollection({ name: 'Wishlist', bundleId });
+        if (first.status !== 'created' || second.status !== 'created') {
+            throw new Error('expected created collections');
+        }
+        await createCollectionRecord(repository, 'no-position', {
+            createdAt: '2026-12-27T10:05:00.000Z',
+            bundleId,
+            bundlePosition: null,
+        });
+        const applySpy = vi.spyOn(repository, 'apply');
+
+        expect(await library.deleteBundle(bundleId)).toEqual({ status: 'deleted' });
+
+        expect(applySpy).toHaveBeenCalledTimes(1);
+        const changeSet = applySpy.mock.calls[0][1];
+        expect(changeSet.deletes).toEqual([{ entityType: 'bundle', id: bundleId }]);
+        expect(changeSet.patches).toEqual(expect.arrayContaining([
+            { entityType: 'collection', id: first.collection.id, field: 'bundleId', value: null },
+            {
+                entityType: 'collection',
+                id: first.collection.id,
+                field: 'bundlePosition',
+                value: null,
+            },
+            { entityType: 'collection', id: second.collection.id, field: 'bundleId', value: null },
+            {
+                entityType: 'collection',
+                id: second.collection.id,
+                field: 'bundlePosition',
+                value: null,
+            },
+            { entityType: 'collection', id: 'no-position', field: 'bundleId', value: null },
+        ]));
+        expect(changeSet.patches?.some((patch) =>
+            patch.id === 'no-position' && patch.field === 'bundlePosition',
+        )).toBe(false);
+
+        expect(await repository.getLive(GUEST_OWNER_ID, 'bundle', bundleId)).toBeNull();
+        expect(await getRaw(
+            databaseName,
+            'entities',
+            JSON.stringify([GUEST_OWNER_ID, 'bundle', bundleId]),
+        )).toBeUndefined();
+        expect(await repository.listOutbox(GUEST_OWNER_ID, 'bundle')).toEqual([]);
+
+        for (const collectionId of [first.collection.id, second.collection.id, 'no-position']) {
+            const record = await repository.getLive(GUEST_OWNER_ID, 'collection', collectionId);
+            expect(record).not.toBeNull();
+            expect(record?.fields['bundleId']).toBeNull();
+            expect(record?.fields['bundlePosition']).toBeNull();
+        }
+        expect(await library.getBundle(bundleId)).toBeNull();
+    });
+
+    it('deleteBundle tombstones an acknowledged bundle while detaching its members', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        const member = await library.createCollection({ name: 'Vinyls', bundleId });
+        if (member.status !== 'created') throw new Error('expected created collection');
+        const bundleCreate = (await repository.listOutbox(GUEST_OWNER_ID, 'bundle'))
+            .find((operation) => operation.kind === 'create')!;
+        await markSubmitted(databaseName, bundleCreate);
+
+        expect(await library.deleteBundle(bundleId)).toEqual({ status: 'deleted' });
+
+        const rawBundle = await getRaw<EntityRecord>(
+            databaseName,
+            'entities',
+            JSON.stringify([GUEST_OWNER_ID, 'bundle', bundleId]),
+        );
+        expect(rawBundle?.deletedLocally).toBe(true);
+        const bundleOperations = await repository.listOutbox(GUEST_OWNER_ID, 'bundle');
+        expect(bundleOperations.map((operation) => operation.kind).sort())
+            .toEqual(['create', 'delete']);
+        expect(await repository.getLive(GUEST_OWNER_ID, 'collection', member.collection.id))
+            .toMatchObject({ fields: { bundleId: null, bundlePosition: null } });
+    });
+
+    it('deleteBundle returns not-found for missing or deleted bundles', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        expect(await library.deleteBundle('missing')).toEqual({ status: 'not-found' });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'bundle', 'deleted-bundle']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'bundle',
+            id: 'deleted-bundle',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted', description: null, visibility: 'private', createdAt: '2026-12-27T10:00:00.000Z' },
+        });
+        expect(await library.deleteBundle('deleted-bundle')).toEqual({ status: 'not-found' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+
+    it('getBundle returns the bundle with live members in tab order and null otherwise', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        await createBundleRecord(repository, 'bundle-1', '2026-12-27T10:00:00.000Z');
+        await createCollectionRecord(repository, 'late', {
+            createdAt: '2026-12-27T10:01:00.000Z',
+            bundleId: 'bundle-1',
+            bundlePosition: 2,
+        });
+        await createCollectionRecord(repository, 'first', {
+            createdAt: '2026-12-27T10:02:00.000Z',
+            bundleId: 'bundle-1',
+            bundlePosition: 1,
+        });
+        await createCollectionRecord(repository, 'missing-position', {
+            createdAt: '2026-12-27T09:00:00.000Z',
+            bundleId: 'bundle-1',
+            bundlePosition: null,
+        });
+        await createCollectionRecord(repository, 'standalone', {
+            createdAt: '2026-12-27T10:03:00.000Z',
+            bundleId: null,
+            bundlePosition: null,
+        });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'collection', 'deleted-member']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'collection',
+            id: 'deleted-member',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: {
+                name: 'Deleted',
+                description: null,
+                visibility: 'private',
+                bundleId: 'bundle-1',
+                bundlePosition: 0,
+                createdAt: '2026-12-27T08:00:00.000Z',
+            },
+        });
+
+        const details = await library.getBundle('bundle-1');
+        expect(details?.bundle).toMatchObject({
+            id: 'bundle-1',
+            name: 'Bundle bundle-1',
+            visibility: 'private',
+        });
+        expect(details?.collections.map((collection) => collection.id))
+            .toEqual(['first', 'late', 'missing-position']);
+
+        expect(await library.getBundle('missing')).toBeNull();
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'bundle', 'deleted-bundle']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'bundle',
+            id: 'deleted-bundle',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted', description: null, visibility: 'private', createdAt: '2026-12-27T10:00:00.000Z' },
+        });
+        expect(await library.getBundle('deleted-bundle')).toBeNull();
+    });
+
+    it('listBundles returns newest bundles with live member counts and excludes other owners and deleted bundles', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        await createBundleRecord(repository, 'older', '2026-12-27T09:00:00.000Z');
+        await createBundleRecord(repository, 'newer', '2026-12-27T11:00:00.000Z');
+        await createBundleRecord(repository, 'tied-a', '2026-12-27T10:00:00.000Z');
+        await createBundleRecord(repository, 'tied-b', '2026-12-27T10:00:00.000Z');
+        await createCollectionRecord(repository, 'member-one', {
+            createdAt: '2026-12-27T10:00:00.000Z',
+            bundleId: 'older',
+            bundlePosition: 1,
+        });
+        await createCollectionRecord(repository, 'member-two', {
+            createdAt: '2026-12-27T10:01:00.000Z',
+            bundleId: 'older',
+            bundlePosition: 2,
+        });
+        await createCollectionRecord(repository, 'standalone', {
+            createdAt: '2026-12-27T10:02:00.000Z',
+            bundleId: null,
+            bundlePosition: null,
+        });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'collection', 'deleted-member']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'collection',
+            id: 'deleted-member',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: {
+                name: 'Deleted',
+                description: null,
+                visibility: 'private',
+                bundleId: 'older',
+                bundlePosition: 3,
+                createdAt: '2026-12-27T10:03:00.000Z',
+            },
+        });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'bundle', 'deleted-bundle']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'bundle',
+            id: 'deleted-bundle',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted', description: null, visibility: 'private', createdAt: '2026-12-27T12:00:00.000Z' },
+        });
+        await repository.create('other-owner', [{
+            entityType: 'bundle',
+            id: 'other-bundle',
+            fields: { name: 'Other', description: null, visibility: 'private', createdAt: '2026-12-27T12:00:00.000Z' },
+        }]);
+
+        const bundles = await library.listBundles();
+        expect(bundles.map((summary) => summary.bundle.id)).toEqual([
+            'newer',
+            ...['tied-a', 'tied-b'].sort((left, right) => left < right ? -1 : left > right ? 1 : 0),
+            'older',
+        ]);
+        expect(bundles.find((summary) => summary.bundle.id === 'older')?.memberCount).toBe(2);
+        expect(bundles.find((summary) => summary.bundle.id === 'newer')?.memberCount).toBe(0);
+    });
+
+    it('listStandaloneCollections returns only live standalone collections newest first', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        await createBundleRecord(repository, 'bundle-1', '2026-12-27T10:00:00.000Z');
+        await createCollectionRecord(repository, 'standalone-old', {
+            createdAt: '2026-12-27T09:00:00.000Z',
+            bundleId: null,
+            bundlePosition: null,
+        });
+        await createCollectionRecord(repository, 'standalone-new', {
+            createdAt: '2026-12-27T11:00:00.000Z',
+            bundleId: null,
+            bundlePosition: null,
+        });
+        await createCollectionRecord(repository, 'bundled', {
+            createdAt: '2026-12-27T12:00:00.000Z',
+            bundleId: 'bundle-1',
+            bundlePosition: 1,
+        });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'collection', 'deleted-standalone']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'collection',
+            id: 'deleted-standalone',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: {
+                name: 'Deleted',
+                description: null,
+                visibility: 'private',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt: '2026-12-27T13:00:00.000Z',
+            },
+        });
+
+        const standalone = await library.listStandaloneCollections();
+        expect(standalone.map((collection) => collection.id))
+            .toEqual(['standalone-new', 'standalone-old']);
+    });
+
+    it('createCollection with a bundleId assigns tab membership in the same create transaction', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        const first = await library.createCollection({
+            name: 'Vinyls',
+            description: 'Owned',
+            preset: 'vinyls',
+            bundleId,
+        });
+        expect(first.status).toBe('created');
+        if (first.status !== 'created') return;
+        expect(first.collection).toMatchObject({
+            name: 'Vinyls',
+            bundleId,
+            bundlePosition: 1,
+            visibility: 'private',
+        });
+        const createSpy = vi.spyOn(repository, 'create');
+        const second = await library.createCollection({ name: 'Wishlist', bundleId });
+        expect(second.status).toBe('created');
+        if (second.status !== 'created') return;
+        expect(second.collection).toMatchObject({ bundleId, bundlePosition: 2 });
+        expect(createSpy).toHaveBeenCalledTimes(1);
+        const creates = createSpy.mock.calls[0][1];
+        expect(creates.map((entity) => entity.entityType)).toEqual(['collection', 'column']);
+        expect(creates[0].fields).toEqual({
+            name: 'Wishlist',
+            description: null,
+            visibility: 'private',
+            bundleId,
+            bundlePosition: 2,
+            createdAt: '2026-12-27T10:00:00.000Z',
+        });
+
+        const details = await library.getBundle(bundleId);
+        expect(details?.collections.map((collection) => [collection.name, collection.bundlePosition]))
+            .toEqual([['Vinyls', 1], ['Wishlist', 2]]);
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        expect(outbox.filter((operation) => operation.entityType === 'collection')).toHaveLength(2);
+        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(6);
+    });
+
+    it('createCollection refuses a missing or deleted bundle and writes nothing', async () => {
+        const { databaseName, repository, library } = configureLibrary();
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+        expect(await library.createCollection({ name: 'Vinyls', bundleId: 'missing' }))
+            .toEqual({ status: 'bundle-not-found' });
+        await putRaw<EntityRecord>(databaseName, 'entities', {
+            key: JSON.stringify([GUEST_OWNER_ID, 'bundle', 'deleted-bundle']),
+            ownerId: GUEST_OWNER_ID,
+            entityType: 'bundle',
+            id: 'deleted-bundle',
+            serverRevision: null,
+            deletedLocally: true,
+            fields: { name: 'Deleted', description: null, visibility: 'private', createdAt: '2026-12-27T10:00:00.000Z' },
+        });
+        expect(await library.createCollection({ name: 'Vinyls', bundleId: 'deleted-bundle' }))
+            .toEqual({ status: 'bundle-not-found' });
+
+        expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toEqual([]);
+        expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toEqual([]);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('addCollectionToBundle patches membership and next position in one transaction', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        const existing = await library.createCollection({ name: 'Vinyls', bundleId });
+        const standalone = await library.createCollection({ name: 'Wishlist' });
+        if (existing.status !== 'created' || standalone.status !== 'created') {
+            throw new Error('expected created collections');
+        }
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+        const applySpy = vi.spyOn(repository, 'apply');
+
+        const result = await library.addCollectionToBundle(bundleId, standalone.collection.id);
+        expect(result.status).toBe('added');
+        if (result.status !== 'added') return;
+        expect(result.collection).toMatchObject({
+            id: standalone.collection.id,
+            bundleId,
+            bundlePosition: 2,
+        });
+        expect(applySpy).toHaveBeenCalledTimes(1);
+        expect(applySpy.mock.calls[0][1].patches).toEqual([
+            {
+                entityType: 'collection',
+                id: standalone.collection.id,
+                field: 'bundleId',
+                value: bundleId,
+            },
+            {
+                entityType: 'collection',
+                id: standalone.collection.id,
+                field: 'bundlePosition',
+                value: 2,
+            },
+        ]);
+        const stored = await repository.getLive(GUEST_OWNER_ID, 'collection', standalone.collection.id);
+        expect(stored?.fields).toMatchObject({ bundleId, bundlePosition: 2 });
+
+        const operations = (await repository.listOutbox(GUEST_OWNER_ID)).filter((operation) =>
+            !outboxBefore.some((previous) => previous.key === operation.key),
+        );
+        expect(operations.map((operation) => `${operation.field}:${String(operation.value)}`).sort())
+            .toEqual(['bundleId:' + bundleId, 'bundlePosition:2']);
+    });
+
+    it('addCollectionToBundle refuses collections already in a bundle and missing targets without writing', async () => {
+        const { repository, library } = configureLibrary();
+        const bundle = await library.createBundle({ name: 'Records' });
+        const otherBundle = await library.createBundle({ name: 'Other' });
+        if (bundle.status !== 'created' || otherBundle.status !== 'created') {
+            throw new Error('expected created bundles');
+        }
+        const member = await library.createCollection({ name: 'Vinyls', bundleId: bundle.bundle.id });
+        if (member.status !== 'created') throw new Error('expected created collection');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.addCollectionToBundle(bundle.bundle.id, member.collection.id))
+            .toEqual({ status: 'already-in-bundle' });
+        expect(await library.addCollectionToBundle(otherBundle.bundle.id, member.collection.id))
+            .toEqual({ status: 'already-in-bundle' });
+        expect(await library.addCollectionToBundle('missing', member.collection.id))
+            .toEqual({ status: 'bundle-not-found' });
+        expect(await library.addCollectionToBundle(bundle.bundle.id, 'missing'))
+            .toEqual({ status: 'collection-not-found' });
+
+        expect(await repository.getLive(GUEST_OWNER_ID, 'collection', member.collection.id))
+            .toMatchObject({ fields: { bundleId: bundle.bundle.id, bundlePosition: 1 } });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('removeCollectionFromBundle clears membership in one transaction', async () => {
+        const { repository, library } = configureLibrary();
+        const bundle = await library.createBundle({ name: 'Records' });
+        if (bundle.status !== 'created') throw new Error('expected created bundle');
+        const member = await library.createCollection({ name: 'Vinyls', bundleId: bundle.bundle.id });
+        if (member.status !== 'created') throw new Error('expected created collection');
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+        const applySpy = vi.spyOn(repository, 'apply');
+
+        const result = await library.removeCollectionFromBundle(
+            bundle.bundle.id,
+            member.collection.id,
+        );
+        expect(result.status).toBe('removed');
+        if (result.status !== 'removed') return;
+        expect(result.collection).toMatchObject({
+            id: member.collection.id,
+            bundleId: null,
+            bundlePosition: null,
+        });
+        expect(applySpy).toHaveBeenCalledTimes(1);
+        expect(applySpy.mock.calls[0][1].patches).toEqual([
+            {
+                entityType: 'collection',
+                id: member.collection.id,
+                field: 'bundleId',
+                value: null,
+            },
+            {
+                entityType: 'collection',
+                id: member.collection.id,
+                field: 'bundlePosition',
+                value: null,
+            },
+        ]);
+        expect(await repository.getLive(GUEST_OWNER_ID, 'collection', member.collection.id))
+            .toMatchObject({ fields: { bundleId: null, bundlePosition: null } });
+        expect(await library.listStandaloneCollections()).toHaveLength(1);
+        const operations = (await repository.listOutbox(GUEST_OWNER_ID)).filter((operation) =>
+            !outboxBefore.some((previous) => previous.key === operation.key),
+        );
+        expect(operations.map((operation) => `${operation.field}:${String(operation.value)}`).sort())
+            .toEqual(['bundleId:null', 'bundlePosition:null']);
+    });
+
+    it('removeCollectionFromBundle refuses non-members and missing bundles without writing', async () => {
+        const { repository, library } = configureLibrary();
+        const bundle = await library.createBundle({ name: 'Records' });
+        const otherBundle = await library.createBundle({ name: 'Other' });
+        if (bundle.status !== 'created' || otherBundle.status !== 'created') {
+            throw new Error('expected created bundles');
+        }
+        const standalone = await library.createCollection({ name: 'Wishlist' });
+        const otherMember = await library.createCollection({
+            name: 'Other list',
+            bundleId: otherBundle.bundle.id,
+        });
+        if (standalone.status !== 'created' || otherMember.status !== 'created') {
+            throw new Error('expected created collections');
+        }
+        const outboxBefore = await repository.listOutbox(GUEST_OWNER_ID);
+
+        expect(await library.removeCollectionFromBundle(bundle.bundle.id, standalone.collection.id))
+            .toEqual({ status: 'not-a-member' });
+        expect(await library.removeCollectionFromBundle(bundle.bundle.id, otherMember.collection.id))
+            .toEqual({ status: 'not-a-member' });
+        expect(await library.removeCollectionFromBundle('missing', standalone.collection.id))
+            .toEqual({ status: 'bundle-not-found' });
+        expect(await library.removeCollectionFromBundle(bundle.bundle.id, 'missing'))
+            .toEqual({ status: 'not-a-member' });
+
+        expect(await repository.getLive(GUEST_OWNER_ID, 'collection', otherMember.collection.id))
+            .toMatchObject({
+                fields: { bundleId: otherBundle.bundle.id, bundlePosition: 1 },
+            });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
+    });
+
+    it('deleting a member collection removes its tab and leaves the bundle live', async () => {
+        const { repository, library } = configureLibrary();
+        const bundle = await library.createBundle({ name: 'Records' });
+        if (bundle.status !== 'created') throw new Error('expected created bundle');
+        const first = await library.createCollection({ name: 'Vinyls', bundleId: bundle.bundle.id });
+        const second = await library.createCollection({ name: 'Wishlist', bundleId: bundle.bundle.id });
+        if (first.status !== 'created' || second.status !== 'created') {
+            throw new Error('expected created collections');
+        }
+
+        expect(await library.deleteCollection(first.collection.id)).toEqual({ status: 'deleted' });
+
+        const details = await library.getBundle(bundle.bundle.id);
+        expect(details?.bundle.id).toBe(bundle.bundle.id);
+        expect(details?.collections.map((collection) => collection.id))
+            .toEqual([second.collection.id]);
+        const summaries = await library.listBundles();
+        expect(summaries.find((summary) => summary.bundle.id === bundle.bundle.id)?.memberCount)
+            .toBe(1);
+        expect(await repository.getLive(GUEST_OWNER_ID, 'bundle', bundle.bundle.id)).not.toBeNull();
+    });
+});

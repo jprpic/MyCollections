@@ -1,0 +1,197 @@
+<div class="settings-backdrop">
+    <section
+        class="settings-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bundle-settings-title"
+    >
+        <header class="settings-header">
+            <h2 id="bundle-settings-title">Bundle settings</h2>
+            <button
+                type="button"
+                class="close-button"
+                aria-label="Close"
+                [disabled]="busy()"
+                (click)="close()"
+            >&times;</button>
+        </header>
+
+        @if (view() === 'main') {
+            <div class="settings-main">
+                <form class="bundle-details-form" novalidate (submit)="saveDetails($event)">
+                    <div class="details-grid">
+                        <label class="form-field" for="bundle-settings-name">
+                            Name
+                            <input
+                                id="bundle-settings-name"
+                                type="text"
+                                autocomplete="off"
+                                [value]="nameDraft()"
+                                [disabled]="busy()"
+                                [attr.aria-invalid]="nameError() ? 'true' : null"
+                                [attr.aria-describedby]="nameError() ? 'bundle-settings-name-error' : null"
+                                (input)="onNameInput($any($event.target).value)"
+                            >
+                        </label>
+                        <label class="form-field" for="bundle-settings-description">
+                            Description <span class="optional-label">(optional)</span>
+                            <textarea
+                                id="bundle-settings-description"
+                                rows="2"
+                                [value]="descriptionDraft()"
+                                [disabled]="busy()"
+                                (input)="onDescriptionInput($any($event.target).value)"
+                            ></textarea>
+                        </label>
+                    </div>
+                    @if (nameError(); as message) {
+                        <p id="bundle-settings-name-error" class="field-message" role="status">{{ message }}</p>
+                    }
+                    <div class="details-actions">
+                        <button type="submit" class="save-details-button" [disabled]="busy()">
+                            {{ busy() ? 'Saving…' : 'Save details' }}
+                        </button>
+                    </div>
+                </form>
+
+                <section class="members-section" aria-labelledby="bundle-members-heading">
+                    <h3 id="bundle-members-heading" class="section-title">Collections</h3>
+                    @if (members().length === 0) {
+                        <p class="members-empty">No collections in this bundle yet.</p>
+                    } @else {
+                        <ul class="member-list">
+                            @for (member of members(); track member.id) {
+                                <li class="member-row">
+                                    <span class="member-name">{{ member.name }}</span>
+                                    <button
+                                        type="button"
+                                        class="member-remove-button"
+                                        [disabled]="busy()"
+                                        (click)="removeMember(member)"
+                                    >Remove</button>
+                                </li>
+                            }
+                        </ul>
+                    }
+                    <div class="add-collection-area">
+                        <button
+                            type="button"
+                            class="add-collection-button"
+                            aria-haspopup="menu"
+                            [attr.aria-expanded]="addOptionsOpen()"
+                            [disabled]="busy()"
+                            (click)="toggleAddOptions()"
+                        >Add collection</button>
+                        @if (addOptionsOpen()) {
+                            <div class="add-collection-options" role="menu" aria-label="Add collection">
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    class="add-new-collection-button"
+                                    [disabled]="busy()"
+                                    (click)="openNewCollection()"
+                                >New collection</button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    class="choose-existing-button"
+                                    [disabled]="busy()"
+                                    (click)="openPickCollection()"
+                                >Choose existing</button>
+                            </div>
+                        }
+                    </div>
+                </section>
+
+                <section class="danger-zone">
+                    <button
+                        type="button"
+                        class="delete-bundle-button"
+                        [disabled]="busy()"
+                        (click)="requestDeleteBundle()"
+                    >Delete bundle</button>
+                    @if (confirmingDelete()) {
+                        <div
+                            class="bundle-delete-confirm"
+                            role="group"
+                            aria-label="Confirm delete bundle"
+                        >
+                            <p class="confirm-text">
+                                Delete this bundle? Its collections will stay as standalone collections.
+                            </p>
+                            <div class="confirm-actions">
+                                <button
+                                    type="button"
+                                    class="keep-bundle-button"
+                                    [disabled]="busy()"
+                                    (click)="cancelDeleteBundle()"
+                                >Keep bundle</button>
+                                <button
+                                    type="button"
+                                    class="confirm-delete-bundle-button"
+                                    [disabled]="busy()"
+                                    (click)="confirmDeleteBundle()"
+                                >Delete bundle</button>
+                            </div>
+                        </div>
+                    }
+                </section>
+
+                @if (errorMessage(); as message) {
+                    <p class="settings-error" role="alert">{{ message }}</p>
+                }
+            </div>
+        } @else if (view() === 'new-collection') {
+            <div class="settings-subview">
+                <button
+                    type="button"
+                    class="settings-back-button"
+                    aria-label="Back to bundle settings"
+                    [disabled]="busy()"
+                    (click)="backToMain()"
+                ><span aria-hidden="true">&larr;</span> Back</button>
+                <app-create-collection-form
+                    [embedded]="true"
+                    [submitting]="busy()"
+                    [submitError]="errorMessage()"
+                    (submitted)="createCollectionInBundle($event)"
+                    (cancelled)="backToMain()"
+                ></app-create-collection-form>
+            </div>
+        } @else {
+            <div class="settings-subview">
+                <button
+                    type="button"
+                    class="settings-back-button"
+                    aria-label="Back to bundle settings"
+                    [disabled]="busy()"
+                    (click)="backToMain()"
+                ><span aria-hidden="true">&larr;</span> Back</button>
+                <h3 class="section-title">Choose existing collection</h3>
+                @if (pickLoading()) {
+                    <p class="pick-loading">Loading…</p>
+                } @else if (standaloneCollections().length === 0) {
+                    <p class="pick-empty">No standalone collections to add.</p>
+                } @else {
+                    <ul class="pick-list">
+                        @for (collection of standaloneCollections(); track collection.id) {
+                            <li class="pick-row">
+                                <span class="pick-name">{{ collection.name }}</span>
+                                <button
+                                    type="button"
+                                    class="pick-add-button"
+                                    [attr.aria-label]="'Add ' + collection.name"
+                                    [disabled]="busy()"
+                                    (click)="addExisting(collection)"
+                                >Add</button>
+                            </li>
+                        }
+                    </ul>
+                }
+                @if (errorMessage(); as message) {
+                    <p class="settings-error" role="alert">{{ message }}</p>
+                }
+            </div>
+        }
+    </section>
+</div>

@@ -1,0 +1,58 @@
+@if (notFound()) {
+    <app-not-found-page></app-not-found-page>
+} @else if (loadError(); as message) {
+    <p class="bundle-error" role="alert">{{ message }}</p>
+} @else if (details(); as view) {
+    <section class="bundle-page" aria-labelledby="bundle-title">
+        <a class="back-link" routerLink="/"><span aria-hidden="true">&larr;</span> Back</a>
+
+        <header class="bundle-header">
+            <div class="bundle-heading">
+                <h2 id="bundle-title" class="bundle-name">{{ view.bundle.name }}</h2>
+                @if (view.bundle.description) {
+                    <p class="bundle-description">{{ view.bundle.description }}</p>
+                }
+            </div>
+            <div class="bundle-actions">
+                <button
+                    type="button"
+                    class="bundle-settings-button"
+                    (click)="openSettings()"
+                >Bundle settings</button>
+            </div>
+        </header>
+
+        <nav class="bundle-tabs" aria-label="Bundle tabs">
+            @for (member of view.collections; track member.id; let first = $first) {
+                <a
+                    class="bundle-tab"
+                    [class.active]="activeId() === member.id"
+                    [attr.aria-current]="activeId() === member.id ? 'page' : null"
+                    [routerLink]="tabRoute(view.bundle.id, member.id, first)"
+                >{{ member.name }}</a>
+            }
+        </nav>
+
+        @if (activeId(); as active) {
+            <app-collection-view
+                [collectionId]="active"
+                [showBackLink]="false"
+                (deleted)="onCollectionDeleted()"
+            ></app-collection-view>
+        } @else {
+            <p class="bundle-empty">
+                This bundle has no collections yet. Open Bundle settings to add a collection.
+            </p>
+        }
+
+        @if (settingsOpen()) {
+            <app-bundle-settings
+                [bundle]="view.bundle"
+                [members]="view.collections"
+                (changed)="onSettingsChanged()"
+                (deleted)="onBundleDeleted()"
+                (closed)="closeSettings()"
+            ></app-bundle-settings>
+        }
+    </section>
+}

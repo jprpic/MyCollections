@@ -1,71 +1,81 @@
-<div class="modal-backdrop">
-    <section
-        class="create-collection-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="create-collection-title"
-    >
-        <h2 id="create-collection-title">New collection</h2>
+<ng-template #formContent>
+    <h2 id="create-collection-title">New collection</h2>
 
-        <form class="create-collection-form" novalidate (submit)="submit($event)">
-            <label class="form-field" for="create-collection-name">
-                Name
-                <input
-                    #nameInput
-                    id="create-collection-name"
-                    type="text"
-                    name="name"
-                    autocomplete="off"
-                    required
-                    [value]="name()"
-                    [attr.aria-invalid]="nameError() ? 'true' : null"
-                    [attr.aria-describedby]="nameError() ? 'create-collection-name-error' : null"
-                    (input)="onNameInput($any($event.target).value)"
-                >
-            </label>
-            @if (nameError(); as message) {
-                <p id="create-collection-name-error" class="field-message" role="status">{{ message }}</p>
-            }
+    <form class="create-collection-form" novalidate (submit)="submit($event)">
+        <label class="form-field" for="create-collection-name">
+            Name
+            <input
+                #nameInput
+                id="create-collection-name"
+                type="text"
+                name="name"
+                autocomplete="off"
+                required
+                [value]="name()"
+                [attr.aria-invalid]="nameError() ? 'true' : null"
+                [attr.aria-describedby]="nameError() ? 'create-collection-name-error' : null"
+                (input)="onNameInput($any($event.target).value)"
+            >
+        </label>
+        @if (nameError(); as message) {
+            <p id="create-collection-name-error" class="field-message" role="status">{{ message }}</p>
+        }
 
-            <label class="form-field" for="create-collection-description">
-                Description <span class="optional-label">(optional)</span>
-                <textarea
-                    id="create-collection-description"
-                    name="description"
-                    rows="2"
-                    [value]="description()"
-                    (input)="description.set($any($event.target).value)"
-                ></textarea>
-            </label>
+        <label class="form-field" for="create-collection-description">
+            Description <span class="optional-label">(optional)</span>
+            <textarea
+                id="create-collection-description"
+                name="description"
+                rows="2"
+                [value]="description()"
+                (input)="description.set($any($event.target).value)"
+            ></textarea>
+        </label>
 
-            <label class="form-field" for="create-collection-preset">
-                Start from
-                <select
-                    id="create-collection-preset"
-                    name="preset"
-                    (change)="onPresetChange($any($event.target).value)"
-                >
-                    @for (option of presetOptions; track option.id) {
-                        <option
-                            [value]="option.id"
-                            [selected]="option.id === preset()"
-                        >{{ option.label }}</option>
-                    }
-                </select>
-            </label>
+        <label class="form-field" for="create-collection-preset">
+            Start from
+            <select
+                id="create-collection-preset"
+                name="preset"
+                (change)="onPresetChange($any($event.target).value)"
+            >
+                @for (option of presetOptions; track option.id) {
+                    <option
+                        [value]="option.id"
+                        [selected]="option.id === preset()"
+                    >{{ option.label }}</option>
+                }
+            </select>
+        </label>
 
-            @if (submitError(); as message) {
-                <p class="form-error" role="alert">{{ message }}</p>
-            }
+        @if (submitError(); as message) {
+            <p class="form-error" role="alert">{{ message }}</p>
+        }
 
-            <div class="form-actions">
-                <button type="button" class="cancel-button" [disabled]="submitting()" (click)="cancel()">
-                    Cancel
-                </button>
-                <button type="submit" class="create-submit-button" [disabled]="submitting()">
-                    {{ submitting() ? 'Creating…' : 'Create' }}
-                </button>
-            </div>
-        </form>
+        <div class="form-actions">
+            <button type="button" class="cancel-button" [disabled]="submitting()" (click)="cancel()">
+                Cancel
+            </button>
+            <button type="submit" class="create-submit-button" [disabled]="submitting()">
+                {{ submitting() ? 'Creating…' : 'Create' }}
+            </button>
+        </div>
+    </form>
+</ng-template>
+
+@if (embedded()) {
+    <section class="create-collection-embedded" aria-labelledby="create-collection-title">
+        <ng-container [ngTemplateOutlet]="formContent"></ng-container>
     </section>
-</div>
+} @else {
+    <div class="modal-backdrop">
+        <section
+            class="create-collection-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-collection-title"
+        >
+            <ng-container [ngTemplateOutlet]="formContent"></ng-container>
+        </section>
+    </div>
+}
