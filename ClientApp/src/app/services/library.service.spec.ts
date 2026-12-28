@@ -1816,3 +1816,147 @@ describe('LibraryService enum columns', () => {
             ?.fields['enumValues']).toBeNull();
     });
 });
+
+describe('LibraryService presets', () => {
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date('2026-12-27T10:00:00.000Z'));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+        TestBed.resetTestingModule();
+    });
+
+    it('creates a Vinyls collection with five columns and six create operations in one transaction', async () => {
+        const { repository, library } = configureLibrary();
+
+        const result = await library.createCollection({
+            name: 'Records',
+            description: 'My vinyls',
+            preset: 'vinyls',
+        });
+        expect(result.status).toBe('created');
+        if (result.status !== 'created') return;
+        const collectionId = result.collection.id;
+
+        const columns = (await repository.readLive(GUEST_OWNER_ID, 'column'))
+            .filter((record) => record.fields['collectionId'] === collectionId)
+            .sort((left, right) => Number(left.fields['position']) - Number(right.fields['position']));
+        expect(columns).toHaveLength(5);
+        expect(columns.map((column) => column.fields['label']))
+            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+        expect(columns.map((column) => column.fields['dataType']))
+            .toEqual(['text', 'text', 'enum', 'number', 'text']);
+        expect(columns.map((column) => column.fields['position'])).toEqual([1, 2, 3, 4, 5]);
+        expect(columns.every((column) => column.fields['createdAt'] === '2026-12-27T10:00:00.000Z'))
+            .toBe(true);
+        expect(new Set(columns.map((column) => column.id)).size).toBe(5);
+        expect(columns[0].fields['enumValues']).toBeNull();
+        expect(columns[1].fields['enumValues']).toBeNull();
+        expect(columns[3].fields['enumValues']).toBeNull();
+        expect(columns[4].fields['enumValues']).toBeNull();
+
+        const conditionValues = columns[2].fields['enumValues'] as { id: string; label: string }[];
+        expect(conditionValues.map((value) => value.label))
+            .toEqual(['M', 'NM', 'VG+', 'VG', 'G+', 'G', 'F', 'P']);
+        expect(conditionValues.map((value) => value.id)).toEqual([
+            'vinyls-condition-m',
+            'vinyls-condition-nm',
+            'vinyls-condition-vg-plus',
+            'vinyls-condition-vg',
+            'vinyls-condition-g-plus',
+            'vinyls-condition-g',
+            'vinyls-condition-f',
+            'vinyls-condition-p',
+        ]);
+
+        const outbox = await repository.listOutbox(GUEST_OWNER_ID);
+        expect(outbox).toHaveLength(6);
+        expect(outbox.every((operation) =>
+            operation.kind === 'create'
+            && operation.ownerId === GUEST_OWNER_ID
+            && operation.submitted === false,
+        )).toBe(true);
+        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(5);
+        expect(outbox.filter((operation) => operation.entityType === 'collection')).toHaveLength(1);
+        expect(new Set(outbox.map((operation) => operation.operationId)).size).toBe(6);
+
+        const details = await library.getCollection(collectionId);
+        expect(details?.columns.map((column) => column.label))
+            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+        expect(details?.columns[2].enumValues).toEqual(conditionValues);
+    });
+
+    it('creates an explicit empty preset with the same Name column as the default', async () => {
+        const { repository, library } = configureLibrary();
+
+        const omitted = await library.createCollection({ name: 'Omitted' });
+        const explicit = await library.createCollection({ name: 'Explicit', preset: 'empty' });
+        expect(omitted.status).toBe('created');
+        expect(explicit.status).toBe('created');
+        if (omitted.status !== 'created' || explicit.status !== 'created') return;
+
+        const columns = await repository.readLive(GUEST_OWNER_ID, 'column');
+        const omittedColumn = columns.find((column) =>
+            column.fields['collectionId'] === omitted.collection.id,
+        )!;
+        const explicitColumn = columns.find((column) =>
+            column.fields['collectionId'] === explicit.collection.id,
+        )!;
+        expect(omittedColumn.fields).toMatchObject({
+            label: 'Name',
+            dataType: 'text',
+            position: 1,
+            enumValues: null,
+        });
+        expect(explicitColumn.fields).toMatchObject({
+            label: 'Name',
+            dataType: 'text',
+            position: 1,
+            enumValues: null,
+        });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toHaveLength(4);
+    });
+
+    it('refuses a blank name with Vinyls and writes nothing', async () => {
+        const { repository, library } = configureLibrary();
+
+        expect(await library.createCollection({ name: '   ', preset: 'vinyls' }))
+            .toEqual({ status: 'invalid-name' });
+
+        expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toEqual([]);
+        expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toEqual([]);
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+
+    it('lets preset columns be renamed, reordered, and deleted like any other column', async () => {
+        const { library } = configureLibrary();
+        const created = await library.createCollection({ name: 'Records', preset: 'vinyls' });
+        if (created.status !== 'created') throw new Error('expected created collection');
+        const collectionId = created.collection.id;
+        const details = await library.getCollection(collectionId);
+        const columns = details!.columns;
+        expect(columns.map((column) => column.label))
+            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+
+        const renamed = await library.updateColumn(columns[1].id, { label: 'Band' });
+        expect(renamed.status).toBe('saved');
+        if (renamed.status !== 'saved') return;
+        expect(renamed.column.label).toBe('Band');
+
+        const reordered = await library.reorderColumn(columns[4].id, 'up');
+        expect(reordered.status).toBe('reordered');
+        if (reordered.status !== 'reordered') return;
+        expect(reordered.columns.map((column) => column.label))
+            .toEqual(['Name', 'Band', 'Condition', 'Notes', 'Year']);
+        expect(reordered.columns.map((column) => column.position)).toEqual([1, 2, 3, 4, 5]);
+
+        expect(await library.deleteColumn(columns[3].id)).toEqual({ status: 'deleted' });
+        const afterDelete = await library.getCollection(collectionId);
+        expect(afterDelete?.columns.map((column) => column.label))
+            .toEqual(['Name', 'Band', 'Condition', 'Notes']);
+    });
+});

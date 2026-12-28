@@ -1,3 +1,5 @@
+import type { PresetId } from '../utils/presets.utils';
+
 export type CollectionVisibility = 'private' | 'public';
 
 export type ColumnDataType = 'text' | 'number' | 'decimal' | 'enum' | 'date' | 'bool';
@@ -37,6 +39,8 @@ export interface CollectionDetails {
 export interface CreateCollectionInput {
     name: string;
     description?: string | null;
+    /** Omitted preset means the Empty preset. */
+    preset?: PresetId;
 }
 
 export type CreateCollectionResult =

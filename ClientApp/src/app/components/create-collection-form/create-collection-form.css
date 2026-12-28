@@ -54,7 +54,8 @@ h2 {
 }
 
 .form-field input,
-.form-field textarea {
+.form-field textarea,
+.form-field select {
     box-sizing: border-box;
     width: 100%;
     min-height: 46px;
@@ -70,7 +71,8 @@ h2 {
 }
 
 .form-field input:focus,
-.form-field textarea:focus {
+.form-field textarea:focus,
+.form-field select:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
     outline: none;
@@ -140,7 +142,8 @@ h2 {
 
 @media (prefers-reduced-motion: reduce) {
     .form-field input,
-    .form-field textarea {
+    .form-field textarea,
+    .form-field select {
         transition: none;
     }
 }

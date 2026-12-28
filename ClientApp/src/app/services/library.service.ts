@@ -36,6 +36,7 @@ import {
     reorderColumns,
 } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
+import { getCollectionPreset } from '../utils/presets.utils';
 import { EntityChild, EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
 import { OwnerScopeService } from './owner-scope.service';
 
@@ -150,9 +151,9 @@ export class LibraryService {
         if (!name) return { status: 'invalid-name' };
 
         const description = (input.description ?? '').trim() || null;
+        const preset = getCollectionPreset(input.preset);
         const createdAt = new Date().toISOString();
         const collectionId = crypto.randomUUID();
-        const columnId = crypto.randomUUID();
         const collection: Collection = {
             id: collectionId,
             name,
@@ -163,7 +164,7 @@ export class LibraryService {
             createdAt,
         };
 
-        await this.repository.create(ownerId, [
+        const creates: NewEntity[] = [
             {
                 entityType: 'collection',
                 id: collectionId,
@@ -176,19 +177,25 @@ export class LibraryService {
                     createdAt,
                 },
             },
-            {
+        ];
+        for (const [index, definition] of preset.columns.entries()) {
+            creates.push({
                 entityType: 'column',
-                id: columnId,
+                id: crypto.randomUUID(),
                 fields: {
                     collectionId,
-                    label: 'Name',
-                    dataType: 'text',
-                    position: 1,
-                    enumValues: null,
+                    label: definition.label,
+                    dataType: definition.dataType,
+                    position: index + 1,
+                    enumValues: definition.enumValues
+                        ? definition.enumValues.map((value) => ({ ...value }))
+                        : null,
                     createdAt,
                 },
-            },
-        ]);
+            });
+        }
+
+        await this.repository.create(ownerId, creates);
 
         return { status: 'created', collection };
     }

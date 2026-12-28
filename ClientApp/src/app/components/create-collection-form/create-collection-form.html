@@ -38,6 +38,22 @@
                 ></textarea>
             </label>
 
+            <label class="form-field" for="create-collection-preset">
+                Start from
+                <select
+                    id="create-collection-preset"
+                    name="preset"
+                    (change)="onPresetChange($any($event.target).value)"
+                >
+                    @for (option of presetOptions; track option.id) {
+                        <option
+                            [value]="option.id"
+                            [selected]="option.id === preset()"
+                        >{{ option.label }}</option>
+                    }
+                </select>
+            </label>
+
             @if (submitError(); as message) {
                 <p class="form-error" role="alert">{{ message }}</p>
             }

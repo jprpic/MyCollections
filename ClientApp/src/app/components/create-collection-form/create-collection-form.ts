@@ -9,9 +9,16 @@ import {
     viewChild,
 } from '@angular/core';
 
+import {
+    COLLECTION_PRESETS,
+    DEFAULT_PRESET_ID,
+    PresetId,
+} from '../../utils/presets.utils';
+
 export interface CreateCollectionValues {
     name: string;
     description: string | null;
+    preset: PresetId;
 }
 
 @Component({
@@ -27,6 +34,8 @@ export class CreateCollectionFormComponent implements AfterViewInit {
     readonly cancelled = output<void>();
     protected readonly name = signal('');
     protected readonly description = signal('');
+    protected readonly preset = signal<PresetId>(DEFAULT_PRESET_ID);
+    protected readonly presetOptions = COLLECTION_PRESETS;
     protected readonly nameError = signal('');
     private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
 
@@ -37,6 +46,11 @@ export class CreateCollectionFormComponent implements AfterViewInit {
     protected onNameInput(value: string): void {
         this.name.set(value);
         if (this.nameError()) this.nameError.set('');
+    }
+
+    protected onPresetChange(value: string): void {
+        const preset = COLLECTION_PRESETS.find((option) => option.id === value);
+        if (preset) this.preset.set(preset.id);
     }
 
     protected submit(event?: Event): void {
@@ -52,7 +66,7 @@ export class CreateCollectionFormComponent implements AfterViewInit {
 
         this.nameError.set('');
         const description = this.description().trim();
-        this.submitted.emit({ name, description: description || null });
+        this.submitted.emit({ name, description: description || null, preset: this.preset() });
     }
 
     protected cancel(): void {

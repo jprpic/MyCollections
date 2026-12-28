@@ -137,6 +137,17 @@ describe('HomePageComponent', () => {
         expect(host.querySelector('label[for="create-collection-name"]')?.textContent).toContain('Name');
         expect(host.querySelector('label[for="create-collection-description"]')?.textContent)
             .toContain('Description');
+        const presetSelect = host.querySelector<HTMLSelectElement>('#create-collection-preset');
+        expect(presetSelect).not.toBeNull();
+        expect(host.querySelector('label[for="create-collection-preset"]')?.textContent)
+            .toContain('Start from');
+        const options = Array.from(presetSelect!.options)
+            .map((option) => ({ value: option.value, label: option.textContent?.trim() }));
+        expect(options).toEqual([
+            { value: 'empty', label: 'Empty' },
+            { value: 'vinyls', label: 'Vinyls' },
+        ]);
+        expect(presetSelect!.value).toBe('empty');
         expect(document.activeElement).toBe(nameInput);
     });
 
@@ -175,11 +186,40 @@ describe('HomePageComponent', () => {
         expect(library.createCollection).toHaveBeenCalledWith({
             name: 'Vinyls',
             description: 'Records I own',
+            preset: 'empty',
         });
         await vi.waitFor(() => {
             expect(TestBed.inject(Router).url).toBe('/collections/collection-1');
         });
         expect(host.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('submits the Vinyls preset when chosen in Start from', async () => {
+        library.createCollection.mockResolvedValue({
+            status: 'created',
+            collection: { ...newerCollection, id: 'collection-vinyls', name: 'Records' },
+        });
+        const { fixture, host } = await renderHome();
+        await openCreateForm(fixture, host);
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-collection-name')!, 'Records');
+        const presetSelect = host.querySelector<HTMLSelectElement>('#create-collection-preset')!;
+        presetSelect.value = 'vinyls';
+        presetSelect.dispatchEvent(new Event('change'));
+        fixture.detectChanges();
+
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(library.createCollection).toHaveBeenCalledWith({
+            name: 'Records',
+            description: null,
+            preset: 'vinyls',
+        });
+        await vi.waitFor(() => {
+            expect(TestBed.inject(Router).url).toBe('/collections/collection-vinyls');
+        });
     });
 
     it('keeps the form open with a quiet error when saving the collection fails', async () => {
