@@ -218,11 +218,11 @@ Design: [Trigger sync at the commit seam](./trigger-sync-at-the-commit-seam-impl
 
 **Blocked by:** One transaction runner for the sync repository; One entity graph for sync ordering
 
-- [ ] `SyncWrites` is the only place that schedules sync after a local write; `LibraryService` and `OwnerScopeService` contain no sync knowledge.
-- [ ] Account writes and committed claims schedule `requestSync` once after commit, fire-and-forget; guest writes, no-op writes, reads, rejected writes, and failed claims never schedule sync.
-- [ ] Engine rejection does not fail the committed write; overlapping triggers rely on existing `SyncEngine` coalescing.
-- [ ] New `sync-writes` specs and existing engine/library/owner-scope trigger specs stay green.
-- [ ] `npm run typecheck` and `npx vitest run` pass.
+- [x] `SyncWrites` is the only place that schedules sync after a local write; `LibraryService` and `OwnerScopeService` contain no sync knowledge.
+- [x] Account writes and committed claims schedule `requestSync` once after commit, fire-and-forget; guest writes, no-op writes, reads, rejected writes, and failed claims never schedule sync.
+- [x] Engine rejection does not fail the committed write; overlapping triggers rely on existing `SyncEngine` coalescing.
+- [x] New `sync-writes` specs and existing engine/library/owner-scope trigger specs stay green.
+- [x] `npm run typecheck` and `npx vitest run` pass.
 
 ## Sync edits and deletes
 

@@ -2,8 +2,7 @@ import { DestroyRef, Injectable, Signal, effect, inject, signal, untracked } fro
 
 import { GUEST_OWNER_ID } from '../models/sync.model';
 import { AuthService } from './auth.service';
-import { SyncEngine } from './sync-engine';
-import { SyncRepository } from './sync-repository';
+import { SyncWrites } from './sync-writes';
 
 export { GUEST_OWNER_ID } from '../models/sync.model';
 export const SESSION_RESTORE_TIMEOUT_MS = 5_000;
@@ -17,8 +16,7 @@ export const SESSION_RESTORE_TIMEOUT_MS = 5_000;
 @Injectable({ providedIn: 'root' })
 export class OwnerScopeService {
     private readonly auth = inject(AuthService);
-    private readonly repository = inject(SyncRepository);
-    private readonly syncEngine = inject(SyncEngine);
+    private readonly writes = inject(SyncWrites);
     private readonly destroyRef = inject(DestroyRef);
 
     private readonly ownerId = signal(GUEST_OWNER_ID);
@@ -104,8 +102,7 @@ export class OwnerScopeService {
             return;
         }
         if (this.ownerId() === target) return;
-        await this.repository.claimScope(GUEST_OWNER_ID, target);
+        await this.writes.claimScope(GUEST_OWNER_ID, target);
         this.ownerId.set(target);
-        void this.syncEngine.requestSync(target).catch(() => undefined);
     }
 }
