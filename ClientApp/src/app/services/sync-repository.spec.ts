@@ -958,4 +958,132 @@ describe('SyncRepository', () => {
         expect(await repository.getLive('account-1', 'column', 'column-1')).not.toBeNull();
         expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
     });
+
+    it('aborts a markCreateSubmitted without changing the operation when the write fails', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+        ]);
+        const [operation] = await repository.listOutbox('account-1');
+        await repository.markOperationFailed('account-1', operation.key);
+        const before = (await repository.listOutbox('account-1'))[0];
+
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+            throw new Error('Simulated mark failure');
+        });
+        try {
+            await expect(repository.markCreateSubmitted('account-1', operation.key))
+                .rejects.toThrow('Simulated mark failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        const [after] = await repository.listOutbox('account-1');
+        expect(after).toEqual(before);
+        expect(after).toMatchObject({ submitted: false, failed: true });
+    });
+
+    it('aborts a markOperationFailed without changing the operation when the write fails', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+        ]);
+        const [operation] = await repository.listOutbox('account-1');
+        await repository.markCreateSubmitted('account-1', operation.key);
+        const before = (await repository.listOutbox('account-1'))[0];
+
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+            throw new Error('Simulated mark failure');
+        });
+        try {
+            await expect(repository.markOperationFailed('account-1', operation.key))
+                .rejects.toThrow('Simulated mark failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        const [after] = await repository.listOutbox('account-1');
+        expect(after).toEqual(before);
+        expect(after).toMatchObject({ submitted: true, failed: false });
+    });
+
+    it('aborts a create acknowledgment without partial changes when the write fails', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Local' } },
+        ]);
+        await repository.apply('account-1', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'description',
+                value: 'Local desc',
+            }],
+        });
+        const outboxBefore = await repository.listOutbox('account-1');
+
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+            throw new Error('Simulated acknowledge failure');
+        });
+        try {
+            await expect(repository.acknowledgeCreate('account-1', 'collection', 'collection-1', {
+                status: 'created',
+                entityType: 'collection',
+                entityId: 'collection-1',
+                serverRevision: 3,
+                fields: { name: 'Server', description: 'Server desc' },
+            })).rejects.toThrow('Simulated acknowledge failure');
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        const record = await repository.getLive('account-1', 'collection', 'collection-1');
+        expect(record).toMatchObject({
+            serverRevision: null,
+            fields: { name: 'Local', description: 'Local desc' },
+        });
+        expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
+    });
+
+    it('resolves an empty apply without opening a transaction', async () => {
+        const repository = createRepository();
+        const transactionSpy = vi.spyOn(IDBDatabase.prototype, 'transaction');
+
+        try {
+            await expect(repository.apply('guest', {})).resolves.toBeUndefined();
+            await expect(repository.apply('guest', {
+                creates: [],
+                patches: [],
+                deletes: [],
+            })).resolves.toBeUndefined();
+        } finally {
+            transactionSpy.mockRestore();
+        }
+
+        expect(transactionSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects and leaves the operation unchanged when the transaction aborts asynchronously', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+        ]);
+        const [operation] = await repository.listOutbox('account-1');
+
+        const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+            this: IDBObjectStore,
+        ) {
+            this.transaction?.abort();
+            return undefined as unknown as IDBRequest<IDBValidKey>;
+        });
+        try {
+            await expect(repository.markOperationFailed('account-1', operation.key))
+                .rejects.toThrow();
+        } finally {
+            putSpy.mockRestore();
+        }
+
+        const [after] = await repository.listOutbox('account-1');
+        expect(after).toMatchObject({ submitted: false, failed: false });
+    });
 });

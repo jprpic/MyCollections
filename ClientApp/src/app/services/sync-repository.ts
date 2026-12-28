@@ -72,6 +72,29 @@ const entitiesStoreName = 'entities';
 const outboxStoreName = 'outbox';
 const cursorsStoreName = 'cursors';
 
+type SyncStoreName = 'entities' | 'outbox' | 'cursors';
+
+interface SyncStoreRecords {
+    entities: EntityRecord;
+    outbox: OutboxOperation;
+    cursors: Record<string, unknown>;
+}
+
+type SyncStoreRecord<S extends SyncStoreName> = SyncStoreRecords[S];
+
+interface StoreLoadPlan {
+    store: SyncStoreName;
+    /** Omit to load every record in the store; otherwise load only these keys. */
+    keys?: readonly string[];
+}
+
+interface SyncTransactionView {
+    getAll<S extends SyncStoreName>(store: S): SyncStoreRecord<S>[];
+    get<S extends SyncStoreName>(store: S, key: string): SyncStoreRecord<S> | undefined;
+    put<S extends SyncStoreName>(store: S, record: SyncStoreRecord<S>): void;
+    delete(store: SyncStoreName, key: string): void;
+}
+
 function entityKey(ownerId: string, entityType: SyncEntityType, id: string): string {
     return JSON.stringify([ownerId, entityType, id]);
 }
@@ -161,12 +184,17 @@ export class SyncRepository {
             fields: entity.fields,
         }));
 
-        await this.write([entitiesStoreName, outboxStoreName], (transaction) => {
-            const outbox = transaction.objectStore(outboxStoreName);
-            for (const operation of operations) outbox.put(operation);
-            const entityStore = transaction.objectStore(entitiesStoreName);
-            for (const record of records) entityStore.put(record);
-        });
+        await this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities', keys: [] },
+                { store: 'outbox', keys: [] },
+            ],
+            (view) => {
+                for (const operation of operations) view.put('outbox', operation);
+                for (const record of records) view.put('entities', record);
+            },
+        );
     }
 
     /**
@@ -179,182 +207,122 @@ export class SyncRepository {
         const deletes = changeSet.deletes ?? [];
         if (creates.length === 0 && patches.length === 0 && deletes.length === 0) return;
 
-        const database = await this.openDatabase();
-        return new Promise<void>((resolve, reject) => {
-            const transaction = database.transaction([entitiesStoreName, outboxStoreName], 'readwrite');
-            let finished = false;
-            const fail = (error: unknown): void => {
-                if (finished) return;
-                finished = true;
-                reject(error);
-            };
-            transaction.oncomplete = () => {
-                if (finished) return;
-                finished = true;
-                resolve();
-            };
-            transaction.onabort = () => fail(
-                transaction.error ?? new Error('IndexedDB write transaction failed.'),
-            );
-
-            const entityStore = transaction.objectStore(entitiesStoreName);
-            const outboxStore = transaction.objectStore(outboxStoreName);
-
-            let pendingReads = 2;
-            let loadedEntities: EntityRecord[] = [];
-            let loadedOutbox: OutboxOperation[] = [];
-
-            const run = (): void => {
-                try {
-                    const entities = new Map(loadedEntities.map((record) => [record.key, record]));
-                    const outbox = new Map(loadedOutbox.map((operation) => [operation.key, operation]));
-                    const now = Date.now();
-
-                    const putEntity = (record: EntityRecord): void => {
-                        entities.set(record.key, record);
-                        entityStore.put(record);
-                    };
-                    const removeEntity = (key: string): void => {
-                        entities.delete(key);
-                        entityStore.delete(key);
-                    };
-                    const putOutbox = (operation: OutboxOperation): void => {
-                        outbox.set(operation.key, operation);
-                        outboxStore.put(operation);
-                    };
-                    const removeOutbox = (key: string): void => {
-                        outbox.delete(key);
-                        outboxStore.delete(key);
-                    };
-                    const removeOutboxFor = (
-                        entityType: SyncEntityType,
-                        entityId: string,
-                        keep?: (operation: OutboxOperation) => boolean,
-                    ): void => {
-                        for (const [key, operation] of Array.from(outbox.entries())) {
-                            if (operation.ownerId === ownerId
-                                && operation.entityType === entityType
-                                && operation.entityId === entityId
-                                && !(keep?.(operation) ?? false)) {
-                                removeOutbox(key);
-                            }
+        await this.runTransaction(
+            'readwrite',
+            [{ store: 'entities' }, { store: 'outbox' }],
+            (view) => {
+                const now = Date.now();
+                const removeOutboxFor = (
+                    entityType: SyncEntityType,
+                    entityId: string,
+                    keep?: (operation: OutboxOperation) => boolean,
+                ): void => {
+                    for (const operation of view.getAll('outbox')) {
+                        if (operation.ownerId === ownerId
+                            && operation.entityType === entityType
+                            && operation.entityId === entityId
+                            && !(keep?.(operation) ?? false)) {
+                            view.delete('outbox', operation.key);
                         }
-                    };
-
-                    for (const entity of creates) {
-                        putEntity({
-                            key: entityKey(ownerId, entity.entityType, entity.id),
-                            ownerId,
-                            entityType: entity.entityType,
-                            id: entity.id,
-                            serverRevision: null,
-                            deletedLocally: false,
-                            fields: entity.fields,
-                        });
-                        putOutbox({
-                            key: operationKey(ownerId, entity.entityType, entity.id, 'create'),
-                            ownerId,
-                            entityType: entity.entityType,
-                            entityId: entity.id,
-                            kind: 'create',
-                            field: null,
-                            value: null,
-                            version: 1,
-                            operationId: crypto.randomUUID(),
-                            submitted: false,
-                            createFields: { ...entity.fields },
-                            failed: false,
-                            createdAt: now,
-                        });
                     }
+                };
 
-                    for (const patch of patches) {
-                        const key = entityKey(ownerId, patch.entityType, patch.id);
-                        const record = entities.get(key);
-                        if (!record || record.deletedLocally) continue;
-                        putEntity({ ...record, fields: { ...record.fields, [patch.field]: patch.value } });
-                        const patchKey = operationKey(ownerId, patch.entityType, patch.id, 'patch', patch.field);
-                        const previous = outbox.get(patchKey);
-                        putOutbox({
-                            key: patchKey,
-                            ownerId,
-                            entityType: patch.entityType,
-                            entityId: patch.id,
-                            kind: 'patch',
-                            field: patch.field,
-                            value: patch.value,
-                            version: previous ? previous.version + 1 : 1,
-                            operationId: null,
-                            submitted: false,
-                            createFields: null,
-                            failed: false,
-                            createdAt: previous ? previous.createdAt : now,
-                        });
-                    }
+                for (const entity of creates) {
+                    view.put('entities', {
+                        key: entityKey(ownerId, entity.entityType, entity.id),
+                        ownerId,
+                        entityType: entity.entityType,
+                        id: entity.id,
+                        serverRevision: null,
+                        deletedLocally: false,
+                        fields: entity.fields,
+                    });
+                    view.put('outbox', {
+                        key: operationKey(ownerId, entity.entityType, entity.id, 'create'),
+                        ownerId,
+                        entityType: entity.entityType,
+                        entityId: entity.id,
+                        kind: 'create',
+                        field: null,
+                        value: null,
+                        version: 1,
+                        operationId: crypto.randomUUID(),
+                        submitted: false,
+                        createFields: { ...entity.fields },
+                        failed: false,
+                        createdAt: now,
+                    });
+                }
 
-                    for (const deletion of deletes) {
-                        const key = entityKey(ownerId, deletion.entityType, deletion.id);
-                        const record = entities.get(key);
-                        const children = deletion.children ?? [];
-                        const createOperation = outbox.get(
-                            operationKey(ownerId, deletion.entityType, deletion.id, 'create'),
-                        );
+                for (const patch of patches) {
+                    const key = entityKey(ownerId, patch.entityType, patch.id);
+                    const record = view.get('entities', key);
+                    if (!record || record.deletedLocally) continue;
+                    view.put('entities', { ...record, fields: { ...record.fields, [patch.field]: patch.value } });
+                    const patchKey = operationKey(ownerId, patch.entityType, patch.id, 'patch', patch.field);
+                    const previous = view.get('outbox', patchKey);
+                    view.put('outbox', {
+                        key: patchKey,
+                        ownerId,
+                        entityType: patch.entityType,
+                        entityId: patch.id,
+                        kind: 'patch',
+                        field: patch.field,
+                        value: patch.value,
+                        version: previous ? previous.version + 1 : 1,
+                        operationId: null,
+                        submitted: false,
+                        createFields: null,
+                        failed: false,
+                        createdAt: previous ? previous.createdAt : now,
+                    });
+                }
 
-                        if (createOperation && !createOperation.submitted) {
-                            removeEntity(key);
-                            removeOutboxFor(deletion.entityType, deletion.id);
-                            for (const child of children) {
-                                removeEntity(entityKey(ownerId, child.entityType, child.id));
-                                removeOutboxFor(child.entityType, child.id);
-                            }
-                            continue;
-                        }
+                for (const deletion of deletes) {
+                    const key = entityKey(ownerId, deletion.entityType, deletion.id);
+                    const record = view.get('entities', key);
+                    const children = deletion.children ?? [];
+                    const createOperation = view.get(
+                        'outbox',
+                        operationKey(ownerId, deletion.entityType, deletion.id, 'create'),
+                    );
 
-                        if (!record) continue;
-                        putEntity({ ...record, deletedLocally: true });
-                        removeOutboxFor(deletion.entityType, deletion.id,
-                            (operation) => operation.kind === 'create');
-                        putOutbox({
-                            key: operationKey(ownerId, deletion.entityType, deletion.id, 'delete'),
-                            ownerId,
-                            entityType: deletion.entityType,
-                            entityId: deletion.id,
-                            kind: 'delete',
-                            field: null,
-                            value: null,
-                            version: 1,
-                            operationId: crypto.randomUUID(),
-                            submitted: false,
-                            createFields: null,
-                            failed: false,
-                            createdAt: now,
-                        });
+                    if (createOperation && !createOperation.submitted) {
+                        view.delete('entities', key);
+                        removeOutboxFor(deletion.entityType, deletion.id);
                         for (const child of children) {
-                            removeEntity(entityKey(ownerId, child.entityType, child.id));
+                            view.delete('entities', entityKey(ownerId, child.entityType, child.id));
                             removeOutboxFor(child.entityType, child.id);
                         }
+                        continue;
                     }
-                } catch (error) {
-                    fail(error);
-                    try {
-                        transaction.abort();
-                    } catch {
-                        // The transaction is already aborted.
+
+                    if (!record) continue;
+                    view.put('entities', { ...record, deletedLocally: true });
+                    removeOutboxFor(deletion.entityType, deletion.id,
+                        (operation) => operation.kind === 'create');
+                    view.put('outbox', {
+                        key: operationKey(ownerId, deletion.entityType, deletion.id, 'delete'),
+                        ownerId,
+                        entityType: deletion.entityType,
+                        entityId: deletion.id,
+                        kind: 'delete',
+                        field: null,
+                        value: null,
+                        version: 1,
+                        operationId: crypto.randomUUID(),
+                        submitted: false,
+                        createFields: null,
+                        failed: false,
+                        createdAt: now,
+                    });
+                    for (const child of children) {
+                        view.delete('entities', entityKey(ownerId, child.entityType, child.id));
+                        removeOutboxFor(child.entityType, child.id);
                     }
                 }
-            };
-
-            const entityRequest = entityStore.getAll();
-            entityRequest.onsuccess = () => {
-                loadedEntities = entityRequest.result as EntityRecord[];
-                if (--pendingReads === 0) run();
-            };
-            const outboxRequest = outboxStore.getAll();
-            outboxRequest.onsuccess = () => {
-                loadedOutbox = outboxRequest.result as OutboxOperation[];
-                if (--pendingReads === 0) run();
-            };
-        });
+            },
+        );
     }
 
     /**
@@ -364,169 +332,128 @@ export class SyncRepository {
      * intact and account data untouched.
      */
     async claimScope(guestOwnerId: string, accountOwnerId: string): Promise<GuestClaimResult> {
-        const database = await this.openDatabase();
-        return new Promise<GuestClaimResult>((resolve, reject) => {
-            const transaction = database.transaction(
-                [entitiesStoreName, outboxStoreName, cursorsStoreName],
-                'readwrite',
-            );
-            let finished = false;
-            let outcome: GuestClaimResult = { claimed: 0 };
-            const fail = (error: unknown): void => {
-                if (finished) return;
-                finished = true;
-                reject(error);
-            };
-            transaction.oncomplete = () => {
-                if (finished) return;
-                finished = true;
-                resolve(outcome);
-            };
-            transaction.onabort = () => fail(
-                transaction.error ?? new Error('IndexedDB claim transaction failed.'),
-            );
-
-            const entityStore = transaction.objectStore(entitiesStoreName);
-            const outboxStore = transaction.objectStore(outboxStoreName);
-            const cursorStore = transaction.objectStore(cursorsStoreName);
-
-            let pendingReads = 3;
-            let allEntities: EntityRecord[] = [];
-            let allOutbox: OutboxOperation[] = [];
-            let allCursors: Array<Record<string, unknown>> = [];
-
-            const run = (): void => {
-                try {
-                    const now = Date.now();
-                    const typeOrder = new Map(
-                        claimableEntityTypes.map((type, index) => [type, index]),
+        return this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities' },
+                { store: 'outbox' },
+                { store: 'cursors' },
+            ],
+            (view) => {
+                const now = Date.now();
+                const allEntities = view.getAll('entities');
+                const allOutbox = view.getAll('outbox');
+                const allCursors = view.getAll('cursors');
+                const typeOrder = new Map(
+                    claimableEntityTypes.map((type, index) => [type, index]),
+                );
+                const accountKeys = new Set(
+                    allEntities
+                        .filter((record) => record.ownerId === accountOwnerId)
+                        .map((record) =>
+                            entityKey(accountOwnerId, record.entityType, record.id),
+                        ),
+                );
+                const claimable = allEntities
+                    .filter((record) =>
+                        record.ownerId === guestOwnerId
+                        && !record.deletedLocally
+                        && typeOrder.has(record.entityType),
+                    )
+                    .sort((left, right) =>
+                        (typeOrder.get(left.entityType) ?? 0)
+                            - (typeOrder.get(right.entityType) ?? 0)
+                        || compareStrings(fieldCreatedAt(left), fieldCreatedAt(right))
+                        || compareStrings(left.id, right.id),
                     );
-                    const accountKeys = new Set(
-                        allEntities
-                            .filter((record) => record.ownerId === accountOwnerId)
-                            .map((record) =>
-                                entityKey(accountOwnerId, record.entityType, record.id),
-                            ),
-                    );
-                    const claimable = allEntities
-                        .filter((record) =>
-                            record.ownerId === guestOwnerId
-                            && !record.deletedLocally
-                            && typeOrder.has(record.entityType),
-                        )
-                        .sort((left, right) =>
-                            (typeOrder.get(left.entityType) ?? 0)
-                                - (typeOrder.get(right.entityType) ?? 0)
-                            || compareStrings(fieldCreatedAt(left), fieldCreatedAt(right))
-                            || compareStrings(left.id, right.id),
-                        );
 
-                    let claimed = 0;
-                    for (const record of claimable) {
-                        const key = entityKey(accountOwnerId, record.entityType, record.id);
-                        if (accountKeys.has(key)) continue;
+                let claimed = 0;
+                for (const record of claimable) {
+                    const key = entityKey(accountOwnerId, record.entityType, record.id);
+                    if (accountKeys.has(key)) continue;
 
-                        entityStore.put({
-                            key,
-                            ownerId: accountOwnerId,
-                            entityType: record.entityType,
-                            id: record.id,
-                            serverRevision: null,
-                            deletedLocally: false,
-                            fields: cloneFields(record.fields),
-                        });
-                        outboxStore.put({
-                            key: operationKey(
-                                accountOwnerId,
-                                record.entityType,
-                                record.id,
-                                'create',
-                            ),
-                            ownerId: accountOwnerId,
-                            entityType: record.entityType,
-                            entityId: record.id,
-                            kind: 'create',
-                            field: null,
-                            value: null,
-                            version: 1,
-                            operationId: crypto.randomUUID(),
-                            submitted: false,
-                            createFields: cloneFields(record.fields),
-                            failed: false,
-                            createdAt: now,
-                        });
-                        claimed++;
-                    }
-
-                    for (const record of allEntities) {
-                        if (recordOwnerId(record) === guestOwnerId) entityStore.delete(record.key);
-                    }
-                    for (const operation of allOutbox) {
-                        if (recordOwnerId(operation) === guestOwnerId) outboxStore.delete(operation.key);
-                    }
-                    for (const cursor of allCursors) {
-                        if (typeof cursor['key'] !== 'string') continue;
-                        if (recordOwnerId(cursor) === guestOwnerId) cursorStore.delete(cursor['key']);
-                    }
-                    outcome = { claimed };
-                } catch (error) {
-                    fail(error);
-                    try {
-                        transaction.abort();
-                    } catch {
-                        // The transaction is already aborted.
-                    }
+                    view.put('entities', {
+                        key,
+                        ownerId: accountOwnerId,
+                        entityType: record.entityType,
+                        id: record.id,
+                        serverRevision: null,
+                        deletedLocally: false,
+                        fields: cloneFields(record.fields),
+                    });
+                    view.put('outbox', {
+                        key: operationKey(
+                            accountOwnerId,
+                            record.entityType,
+                            record.id,
+                            'create',
+                        ),
+                        ownerId: accountOwnerId,
+                        entityType: record.entityType,
+                        entityId: record.id,
+                        kind: 'create',
+                        field: null,
+                        value: null,
+                        version: 1,
+                        operationId: crypto.randomUUID(),
+                        submitted: false,
+                        createFields: cloneFields(record.fields),
+                        failed: false,
+                        createdAt: now,
+                    });
+                    claimed++;
                 }
-            };
 
-            const entityRequest = entityStore.getAll();
-            entityRequest.onsuccess = () => {
-                allEntities = entityRequest.result as EntityRecord[];
-                if (--pendingReads === 0) run();
-            };
-            const outboxRequest = outboxStore.getAll();
-            outboxRequest.onsuccess = () => {
-                allOutbox = outboxRequest.result as OutboxOperation[];
-                if (--pendingReads === 0) run();
-            };
-            const cursorRequest = cursorStore.getAll();
-            cursorRequest.onsuccess = () => {
-                allCursors = cursorRequest.result as Array<Record<string, unknown>>;
-                if (--pendingReads === 0) run();
-            };
-        });
+                for (const record of allEntities) {
+                    if (recordOwnerId(record) === guestOwnerId) view.delete('entities', record.key);
+                }
+                for (const operation of allOutbox) {
+                    if (recordOwnerId(operation) === guestOwnerId) view.delete('outbox', operation.key);
+                }
+                for (const cursor of allCursors) {
+                    if (typeof cursor['key'] !== 'string') continue;
+                    if (recordOwnerId(cursor) === guestOwnerId) view.delete('cursors', cursor['key']);
+                }
+                return { claimed };
+            },
+        );
     }
 
     async readLive(ownerId: string, entityType: SyncEntityType): Promise<EntityRecord[]> {
-        const records = await this.readAll<EntityRecord>(entitiesStoreName);
-        return records.filter((record) =>
-            record.ownerId === ownerId
-            && record.entityType === entityType
-            && !record.deletedLocally,
+        return this.runTransaction('readonly', [{ store: 'entities' }], (view) =>
+            view.getAll('entities').filter((record) =>
+                record.ownerId === ownerId
+                && record.entityType === entityType
+                && !record.deletedLocally,
+            ),
         );
     }
 
     async getLive(ownerId: string, entityType: SyncEntityType, id: string): Promise<EntityRecord | null> {
-        const record = await this.readOne<EntityRecord>(entitiesStoreName, entityKey(ownerId, entityType, id));
-        if (!record
-            || record.ownerId !== ownerId
-            || record.entityType !== entityType
-            || record.deletedLocally) {
-            return null;
-        }
-        return record;
+        const key = entityKey(ownerId, entityType, id);
+        return this.runTransaction('readonly', [{ store: 'entities', keys: [key] }], (view) => {
+            const record = view.get('entities', key);
+            if (!record
+                || record.ownerId !== ownerId
+                || record.entityType !== entityType
+                || record.deletedLocally) {
+                return null;
+            }
+            return record;
+        });
     }
 
     async listOutbox(ownerId: string, entityType?: SyncEntityType): Promise<OutboxOperation[]> {
-        const operations = await this.readAll<OutboxOperation>(outboxStoreName);
-        return operations
-            .filter((operation) =>
-                operation.ownerId === ownerId
-                && (!entityType || operation.entityType === entityType),
-            )
-            .sort((left, right) =>
-                left.createdAt - right.createdAt || left.key.localeCompare(right.key),
-            );
+        return this.runTransaction('readonly', [{ store: 'outbox' }], (view) =>
+            view.getAll('outbox')
+                .filter((operation) =>
+                    operation.ownerId === ownerId
+                    && (!entityType || operation.entityType === entityType),
+                )
+                .sort((left, right) =>
+                    left.createdAt - right.createdAt || left.key.localeCompare(right.key),
+                ),
+        );
     }
 
     /**
@@ -534,62 +461,29 @@ export class SyncRepository {
      * transaction, returning false when the operation no longer exists.
      */
     async markCreateSubmitted(ownerId: string, operationKey: string): Promise<boolean> {
-        const database = await this.openDatabase();
-        return new Promise<boolean>((resolve, reject) => {
-            const transaction = database.transaction(outboxStoreName, 'readwrite');
-            let found = false;
-            let failure: unknown;
-            transaction.oncomplete = () => resolve(found);
-            transaction.onabort = () => reject(
-                failure ?? transaction.error ?? new Error('IndexedDB write transaction failed.'),
-            );
-            try {
-                const outbox = transaction.objectStore(outboxStoreName);
-                const request = outbox.get(operationKey);
-                request.onsuccess = () => {
-                    const operation = request.result as OutboxOperation | undefined;
-                    if (!operation || operation.ownerId !== ownerId) return;
-                    found = true;
-                    outbox.put({ ...operation, submitted: true, failed: false });
-                };
-            } catch (error) {
-                failure = error;
-                try {
-                    transaction.abort();
-                } catch {
-                    reject(error);
-                }
-            }
-        });
+        return this.runTransaction(
+            'readwrite',
+            [{ store: 'outbox', keys: [operationKey] }],
+            (view) => {
+                const operation = view.get('outbox', operationKey);
+                if (!operation || operation.ownerId !== ownerId) return false;
+                view.put('outbox', { ...operation, submitted: true, failed: false });
+                return true;
+            },
+        );
     }
 
     /** Marks an existing operation as failed while retaining it for retry. */
     async markOperationFailed(ownerId: string, operationKey: string): Promise<void> {
-        const database = await this.openDatabase();
-        return new Promise<void>((resolve, reject) => {
-            const transaction = database.transaction(outboxStoreName, 'readwrite');
-            let failure: unknown;
-            transaction.oncomplete = () => resolve();
-            transaction.onabort = () => reject(
-                failure ?? transaction.error ?? new Error('IndexedDB write transaction failed.'),
-            );
-            try {
-                const outbox = transaction.objectStore(outboxStoreName);
-                const request = outbox.get(operationKey);
-                request.onsuccess = () => {
-                    const operation = request.result as OutboxOperation | undefined;
-                    if (!operation || operation.ownerId !== ownerId) return;
-                    outbox.put({ ...operation, failed: true });
-                };
-            } catch (error) {
-                failure = error;
-                try {
-                    transaction.abort();
-                } catch {
-                    reject(error);
-                }
-            }
-        });
+        await this.runTransaction(
+            'readwrite',
+            [{ store: 'outbox', keys: [operationKey] }],
+            (view) => {
+                const operation = view.get('outbox', operationKey);
+                if (!operation || operation.ownerId !== ownerId) return;
+                view.put('outbox', { ...operation, failed: true });
+            },
+        );
     }
 
     /**
@@ -606,26 +500,32 @@ export class SyncRepository {
     ): Promise<void> {
         const recordKey = entityKey(ownerId, entityType, entityId);
         const createOperationKey = operationKey(ownerId, entityType, entityId, 'create');
-        await this.reconcileEntity(ownerId, entityType, entityId,
-            (entity, outbox, putEntity, removeEntity, removeOutbox) => {
+        await this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities', keys: [recordKey] },
+                { store: 'outbox' },
+            ],
+            (view) => {
                 const ownsEntity = (operation: OutboxOperation): boolean =>
                     operation.ownerId === ownerId
                     && operation.entityType === entityType
                     && operation.entityId === entityId;
 
                 if (result.status === 'dropped') {
-                    removeEntity(recordKey);
-                    for (const [key, operation] of Array.from(outbox.entries())) {
-                        if (ownsEntity(operation)) removeOutbox(key);
+                    view.delete('entities', recordKey);
+                    for (const operation of view.getAll('outbox')) {
+                        if (ownsEntity(operation)) view.delete('outbox', operation.key);
                     }
                     return;
                 }
 
-                removeOutbox(createOperationKey);
+                view.delete('outbox', createOperationKey);
+                const entity = view.get('entities', recordKey);
                 if (!entity) return;
 
                 const pendingPatchFields = new Set<string>();
-                for (const operation of outbox.values()) {
+                for (const operation of view.getAll('outbox')) {
                     if (ownsEntity(operation)
                         && operation.kind === 'patch'
                         && operation.field !== null) {
@@ -638,7 +538,7 @@ export class SyncRepository {
                     if (pendingPatchFields.has(field)) continue;
                     mergedFields[field] = value;
                 }
-                putEntity({
+                view.put('entities', {
                     ...entity,
                     serverRevision: Math.max(
                         entity.serverRevision ?? 0,
@@ -646,7 +546,8 @@ export class SyncRepository {
                     ),
                     fields: mergedFields,
                 });
-            });
+            },
+        );
     }
 
     /** Removes an entity record and every outbox operation for it in one transaction. */
@@ -655,146 +556,135 @@ export class SyncRepository {
         entityType: SyncEntityType,
         entityId: string,
     ): Promise<void> {
-        await this.reconcileEntity(ownerId, entityType, entityId,
-            (_entity, outbox, _putEntity, removeEntity, removeOutbox) => {
-                removeEntity(entityKey(ownerId, entityType, entityId));
-                for (const [key, operation] of Array.from(outbox.entries())) {
+        const recordKey = entityKey(ownerId, entityType, entityId);
+        await this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities', keys: [recordKey] },
+                { store: 'outbox' },
+            ],
+            (view) => {
+                view.delete('entities', recordKey);
+                for (const operation of view.getAll('outbox')) {
                     if (operation.ownerId === ownerId
                         && operation.entityType === entityType
                         && operation.entityId === entityId) {
-                        removeOutbox(key);
+                        view.delete('outbox', operation.key);
                     }
                 }
-            });
+            },
+        );
     }
 
-    private async reconcileEntity(
-        ownerId: string,
-        entityType: SyncEntityType,
-        entityId: string,
-        reconcile: (
-            entity: EntityRecord | undefined,
-            outbox: Map<string, OutboxOperation>,
-            putEntity: (record: EntityRecord) => void,
-            removeEntity: (key: string) => void,
-            removeOutbox: (key: string) => void,
-        ) => void,
-    ): Promise<void> {
+    /**
+     * The one place that opens an IndexedDB transaction, loads planned records, runs
+     * a synchronous work callback over a map-backed view, and settles only once the
+     * transaction completes. A thrown error aborts the transaction and rejects.
+     */
+    private async runTransaction<T>(
+        mode: IDBTransactionMode,
+        loads: readonly StoreLoadPlan[],
+        work: (view: SyncTransactionView) => T,
+    ): Promise<T> {
         const database = await this.openDatabase();
-        const recordKey = entityKey(ownerId, entityType, entityId);
-        return new Promise<void>((resolve, reject) => {
-            const transaction = database.transaction(
-                [entitiesStoreName, outboxStoreName],
-                'readwrite',
-            );
+        const storeNames = Array.from(new Set(loads.map((load) => load.store)));
+        return new Promise<T>((resolve, reject) => {
+            const transaction = database.transaction(storeNames, mode);
+            const loaded = new Map<SyncStoreName, Map<string, unknown>>();
+            const stores = new Map<SyncStoreName, IDBObjectStore>();
+            for (const storeName of storeNames) {
+                loaded.set(storeName, new Map());
+                stores.set(storeName, transaction.objectStore(storeName));
+            }
+
             let finished = false;
+            let workResult!: T;
+            let pendingReads = 0;
+            for (const load of loads) {
+                pendingReads += load.keys === undefined ? 1 : load.keys.length;
+            }
+
             const fail = (error: unknown): void => {
                 if (finished) return;
                 finished = true;
                 reject(error);
             };
-            transaction.oncomplete = () => {
-                if (finished) return;
-                finished = true;
-                resolve();
-            };
-            transaction.onabort = () => fail(
-                transaction.error ?? new Error('IndexedDB write transaction failed.'),
-            );
-
-            const entityStore = transaction.objectStore(entitiesStoreName);
-            const outboxStore = transaction.objectStore(outboxStoreName);
-            let pendingReads = 2;
-            let loadedEntity: EntityRecord | undefined;
-            let loadedOutbox: OutboxOperation[] = [];
-
-            const run = (): void => {
-                try {
-                    const entity = loadedEntity && loadedEntity.key === recordKey
-                        ? loadedEntity
-                        : undefined;
-                    const outbox = new Map(
-                        loadedOutbox.map((operation) => [operation.key, operation]),
-                    );
-                    const removeOutbox = (key: string): void => {
-                        outbox.delete(key);
-                        outboxStore.delete(key);
-                    };
-                    reconcile(
-                        entity,
-                        outbox,
-                        (record) => entityStore.put(record),
-                        (key) => entityStore.delete(key),
-                        removeOutbox,
-                    );
-                } catch (error) {
-                    fail(error);
-                    try {
-                        transaction.abort();
-                    } catch {
-                        // The transaction is already aborted.
-                    }
-                }
-            };
-
-            const entityRequest = entityStore.get(recordKey);
-            entityRequest.onsuccess = () => {
-                loadedEntity = entityRequest.result as EntityRecord | undefined;
-                if (--pendingReads === 0) run();
-            };
-            const outboxRequest = outboxStore.getAll();
-            outboxRequest.onsuccess = () => {
-                loadedOutbox = outboxRequest.result as OutboxOperation[];
-                if (--pendingReads === 0) run();
-            };
-        });
-    }
-
-    private async readOne<T>(storeName: string, key: string): Promise<T | undefined> {
-        const database = await this.openDatabase();
-        return new Promise<T | undefined>((resolve, reject) => {
-            const transaction = database.transaction(storeName, 'readonly');
-            const request = transaction.objectStore(storeName).get(key);
-            let result: T | undefined;
-            request.onsuccess = () => { result = request.result as T | undefined; };
-            transaction.oncomplete = () => resolve(result);
-            transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB read transaction failed.'));
-        });
-    }
-
-    private async readAll<T>(storeName: string): Promise<T[]> {
-        const database = await this.openDatabase();
-        return new Promise<T[]>((resolve, reject) => {
-            const transaction = database.transaction(storeName, 'readonly');
-            const request = transaction.objectStore(storeName).getAll();
-            let result: T[] = [];
-            request.onsuccess = () => { result = request.result as T[]; };
-            transaction.oncomplete = () => resolve(result);
-            transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB read transaction failed.'));
-        });
-    }
-
-    private async write(
-        storeNames: string[],
-        action: (transaction: IDBTransaction) => void,
-    ): Promise<void> {
-        const database = await this.openDatabase();
-        return new Promise<void>((resolve, reject) => {
-            const transaction = database.transaction(storeNames, 'readwrite');
-            let failure: unknown;
-            transaction.oncomplete = () => resolve();
-            transaction.onabort = () => reject(
-                failure ?? transaction.error ?? new Error('IndexedDB write transaction failed.'),
-            );
-            try {
-                action(transaction);
-            } catch (error) {
-                failure = error;
+            const abort = (error: unknown): void => {
+                fail(error);
                 try {
                     transaction.abort();
                 } catch {
-                    reject(error);
+                    // The transaction is already aborted.
                 }
+            };
+            const view: SyncTransactionView = {
+                getAll: <S extends SyncStoreName>(store: S) =>
+                    Array.from(loaded.get(store)!.values()) as SyncStoreRecord<S>[],
+                get: <S extends SyncStoreName>(store: S, key: string) =>
+                    loaded.get(store)!.get(key) as SyncStoreRecord<S> | undefined,
+                put: <S extends SyncStoreName>(store: S, record: SyncStoreRecord<S>) => {
+                    const key = (record as { key: string }).key;
+                    loaded.get(store)!.set(key, record);
+                    stores.get(store)!.put(record);
+                },
+                delete: (store, key) => {
+                    loaded.get(store)!.delete(key);
+                    stores.get(store)!.delete(key);
+                },
+            };
+            const runWork = (): void => {
+                try {
+                    workResult = work(view);
+                } catch (error) {
+                    abort(error);
+                }
+            };
+
+            transaction.oncomplete = () => {
+                if (finished) return;
+                finished = true;
+                resolve(workResult);
+            };
+            transaction.onabort = () => fail(
+                transaction.error ?? new Error(
+                    mode === 'readonly'
+                        ? 'IndexedDB read transaction failed.'
+                        : 'IndexedDB write transaction failed.',
+                ),
+            );
+
+            try {
+                if (pendingReads === 0) {
+                    runWork();
+                } else {
+                    for (const load of loads) {
+                        const objectStore = stores.get(load.store)!;
+                        const storeMap = loaded.get(load.store)!;
+                        if (load.keys === undefined) {
+                            const request = objectStore.getAll();
+                            request.onsuccess = () => {
+                                for (const record of request.result as unknown[]) {
+                                    storeMap.set((record as { key: string }).key, record);
+                                }
+                                pendingReads--;
+                                if (pendingReads === 0) runWork();
+                            };
+                        } else {
+                            for (const key of load.keys) {
+                                const request = objectStore.get(key);
+                                request.onsuccess = () => {
+                                    if (request.result !== undefined) {
+                                        storeMap.set(key, request.result);
+                                    }
+                                    pendingReads--;
+                                    if (pendingReads === 0) runWork();
+                                };
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                abort(error);
             }
         });
     }

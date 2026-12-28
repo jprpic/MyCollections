@@ -1,6 +1,6 @@
 # Tickets: MyCollections
 
-Build MyCollections — a minimal, offline-first collection list app (Angular PWA, IndexedDB locally, Supabase for sync and read-only sharing, GitHub Pages) — from the spec in [docs/features/my-collections.md](../features/my-collections.md). Tickets 1–8 deliver the guest-first local app, 9–14 accounts, sync, and limits, and 15–19 read-only sharing, profiles, pruning, and the local test environment.
+Build MyCollections — a minimal, offline-first collection list app (Angular PWA, IndexedDB locally, Supabase for sync and read-only sharing, GitHub Pages) — from the spec in [docs/features/my-collections.md](../features/my-collections.md). Tickets 1–8 deliver the guest-first local app; account, sync, and limits tickets follow, with three sync-engine hardening tickets between Sync new entities to Supabase and Sync edits and deletes; the remaining tickets cover read-only sharing, profiles, pruning, and the local test environment.
 
 Work the **frontier**: any ticket whose blockers are all done. Work one ticket per fresh session (design handoff, then implementation), tick the acceptance criteria as they land, and note deliberate deviations inline.
 
@@ -176,6 +176,53 @@ Design: [Sync new entities to Supabase](./sync-new-entities-to-supabase-implemen
 - [x] The client RPC adapter seam has a Supabase implementation and a fake; the sync engine pushes creates in dependency order, retries with the same operation id, and converges on acknowledged entity ids.
 - [x] Database tests cover creates, validation, reference dropping, idempotency and payload-hash reuse rejection, and revision assignment.
 - [x] Engine tests with a fake RPC adapter cover dependency ordering, retry reuse, idempotent acknowledgment, and deterministic cell ids.
+
+## One transaction runner for the sync repository
+
+Design: [One transaction runner for the sync repository](./one-transaction-runner-for-the-sync-repository-implementation-design.md)
+
+**Why:** Every sync repository operation hand-rolls its own IndexedDB transaction, so atomicity and error-handling rules live in six copies and new operations copy them again.
+
+**What to build:** Extract one private transaction runner and a synchronous, map-backed transaction view inside `sync-repository.ts` that opens the transaction, loads planned records (all or specific keys), runs a synchronous work callback, aborts on a thrown error, and resolves only after `oncomplete`. Route `create`, `apply`, `claimScope`, `markCreateSubmitted`, `markOperationFailed`, `acknowledgeCreate`, `retireEntity`, and the read methods through it. The public interface, stored records, and IndexedDB schema stay exactly as they are; existing specs must remain green, with added fault-injection specs proving every write aborts cleanly without partial changes.
+
+**Blocked by:** Sync new entities to Supabase
+
+- [x] `SyncRepository` has one private transaction runner used by every read and write operation; no operation hand-rolls `oncomplete`/`onabort`/pending-read ceremony.
+- [x] Public interface, stored entity/outbox/cursor shapes, and database schema are unchanged; existing sync-repository, sync-engine, library, and owner-scope specs stay green.
+- [x] Fault-injection specs prove `markCreateSubmitted`, `markOperationFailed`, `acknowledgeCreate`, and `retireEntity` abort cleanly without partial changes.
+- [x] `npm run typecheck` and `npx vitest run` pass.
+
+## One entity graph for sync ordering
+
+Design: [One entity graph for sync ordering](./one-entity-graph-for-sync-ordering-implementation-design.md)
+
+**Why:** Create order, dependency gating, claim order, delete cascades, and create fields are encoded separately in the engine, repository, library delete methods, and SQL, so a new relation or field must be changed in several places.
+
+**What to build:** Add one declarative entity graph descriptor (`sync-entity-graph.ts`) with, per entity type, send/claim order, required and optional parent relations, create fields, and claimability. `SyncEngine` sorts creates and checks dependencies from the descriptor instead of per-type switches; `SyncRepository` derives claim ordering and delete cascades from it, computing live children inside the delete transaction; `LibraryService` stops building delete child lists and drops the `EntityDelete.children`/`EntityChild` interface. SQL validation stays unchanged and a focused contract test checks descriptor create fields against the migration's whitelists.
+
+**Blocked by:** One transaction runner for the sync repository
+
+- [ ] The entity graph descriptor is the single source for create/send order, claim order, required/optional parent relations, claimability, and create fields.
+- [ ] `SyncEngine` ordering and dependency gating are generic over descriptor relations, preserving profile-first ordering, collection-to-bundle optional gating, and first-non-ready parent behavior.
+- [ ] `SyncRepository` derives claim order and live-only delete cascades from the descriptor; `EntityDelete.children`/`EntityChild` are removed and `LibraryService` no longer pre-reads child entities on delete.
+- [ ] Descriptor tests cover completeness, order/parent invariants, and field alignment with the SQL create whitelists; existing sync-engine, sync-repository, and library specs stay green.
+- [ ] `npm run typecheck` and `npx vitest run` pass.
+
+## Trigger sync at the commit seam
+
+Design: [Trigger sync at the commit seam](./trigger-sync-at-the-commit-seam-implementation-design.md)
+
+**Why:** Every `LibraryService` mutation schedules sync itself through 19 `notifyWritten` call sites and `OwnerScopeService` has its own claim hook, so post-commit scheduling has no single home and a missed site fails silently.
+
+**What to build:** Add a small `SyncWrites` module owning the local write operations that must schedule sync (`create`, `apply`, `claimScope`): each awaits the matching `SyncRepository` commit, then fires `SyncEngine.requestSync` fire-and-forget for non-guest owners, swallowing engine rejections and propagating repository failures. `LibraryService` uses `SyncWrites` for writes (dropping `notifyWritten` and its `SyncEngine` inject) and `OwnerScopeService` uses it for the guest claim (dropping its direct `requestSync`). Reads keep using `SyncRepository`; engine acknowledgment writes bypass `SyncWrites`; `SyncEngine` and `SyncRepository` interfaces are unchanged.
+
+**Blocked by:** One transaction runner for the sync repository; One entity graph for sync ordering
+
+- [ ] `SyncWrites` is the only place that schedules sync after a local write; `LibraryService` and `OwnerScopeService` contain no sync knowledge.
+- [ ] Account writes and committed claims schedule `requestSync` once after commit, fire-and-forget; guest writes, no-op writes, reads, rejected writes, and failed claims never schedule sync.
+- [ ] Engine rejection does not fail the committed write; overlapping triggers rely on existing `SyncEngine` coalescing.
+- [ ] New `sync-writes` specs and existing engine/library/owner-scope trigger specs stay green.
+- [ ] `npm run typecheck` and `npx vitest run` pass.
 
 ## Sync edits and deletes
 
