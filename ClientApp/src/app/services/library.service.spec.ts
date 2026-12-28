@@ -10,6 +10,7 @@ import { cellValueId } from '../utils/cell-id.utils';
 import { AuthService } from './auth.service';
 import { LibraryService } from './library.service';
 import { GUEST_OWNER_ID } from './owner-scope.service';
+import { SyncEngine } from './sync-engine';
 import { EntityRecord, OutboxOperation, SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
 function openRawDatabase(databaseName: string): Promise<IDBDatabase> {
@@ -42,16 +43,21 @@ function configureLibrary(options?: {
     repository: SyncRepository;
     library: LibraryService;
     auth: { initialized: WritableSignal<boolean>; user: WritableSignal<User | null> };
+    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
 } {
     const databaseName = `mycollections-library-test-${crypto.randomUUID()}`;
     const auth = {
         initialized: signal(options?.initialized ?? true),
         user: signal<User | null>(options?.user ?? null),
     };
+    const syncEngine = {
+        requestSync: vi.fn(async (_ownerId: string): Promise<void> => undefined),
+    };
     TestBed.configureTestingModule({
         providers: [
             { provide: SYNC_DATABASE_NAME, useValue: databaseName },
             { provide: AuthService, useValue: auth },
+            { provide: SyncEngine, useValue: syncEngine },
         ],
     });
     return {
@@ -59,6 +65,7 @@ function configureLibrary(options?: {
         repository: TestBed.inject(SyncRepository),
         library: TestBed.inject(LibraryService),
         auth,
+        syncEngine,
     };
 }
 
@@ -2763,5 +2770,42 @@ describe('LibraryService owner scopes', () => {
         expect(accountARecords).toHaveLength(2);
         expect(accountARecords.map((record) => record.id)).toContain('collection-a');
         expect(accountARecords.map((record) => record.id)).not.toContain('collection-b');
+    });
+
+    it('triggers sync after an account-scope write and never after a guest write or read', async () => {
+        const guestContext = configureLibrary({ initialized: true, user: null });
+        await guestContext.library.createCollection({ name: 'Guest Vinyls' });
+        await guestContext.library.listCollections();
+        expect(guestContext.syncEngine.requestSync).not.toHaveBeenCalled();
+
+        TestBed.resetTestingModule();
+        const accountContext = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await accountContext.library.listCollections();
+        accountContext.syncEngine.requestSync.mockClear();
+
+        await accountContext.library.createCollection({ name: 'Account Vinyls' });
+
+        expect(accountContext.syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        expect(accountContext.syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+    });
+
+    it('triggers sync only after an account-scope write that changes data', async () => {
+        const { library, syncEngine } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        const created = await library.createCollection({ name: 'Vinyls' });
+        if (created.status !== 'created') throw new Error('expected created collection');
+        syncEngine.requestSync.mockClear();
+
+        await library.updateCollection(created.collection.id, { name: 'Vinyls' });
+        expect(syncEngine.requestSync).not.toHaveBeenCalled();
+
+        await library.updateCollection(created.collection.id, { name: 'Records' });
+        expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
     });
 });

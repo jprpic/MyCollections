@@ -163,17 +163,19 @@ Design: [Sign-in, owner scopes, and the guest claim](./sign-in-owner-scopes-and-
 
 ## Sync new entities to Supabase
 
+Design: [Sync new entities to Supabase](./sync-new-entities-to-supabase-implementation-design.md)
+
 **Why:** Everything the user owns — private or public — has to reach Supabase so it's on every device, and the protocol has to serve user-defined columns.
 
 **What to build:** The generic sync schema and create path: tables for bundles, collections, columns, entries, cell values, and profiles, each carrying a client-assigned UUID, creation time, tombstone, and server revision; per-owner sync streams and a sync create-operation log with payload hashes. Row-level security gives owners full access to their own rows and no one else any; the RPCs are granted to authenticated users only. `sync_create_entity` validates fields against the entity type and, for cell values, against the stored column definition, reference-checks creates (dropping a bundle reference to a missing/deleted bundle, a cell to a deleted entry or column, and children of a deleted collection), re-applies a create over an existing live id as a last-write-wins update, is idempotent per operation id for an identical payload, and assigns the next stream revision under a per-stream lock. On the client, an injectable sync RPC adapter has a Supabase implementation and a fake for tests; the sync engine sends creates in dependency order (bundle → collection → column/entry → cell value, profile independently), retries with the same operation id, and records acknowledgments locally. Cell ids are deterministic for an entry and column pair.
 
 **Blocked by:** Sign-in, owner scopes, and the guest claim
 
-- [ ] The schema and migrations create the six entity types, sync streams, and the create-operation log with owner-only access for authenticated users.
-- [ ] `sync_create_entity` validates fields and cell values against stored column definitions, drops references to missing/deleted targets, accepts a create over an existing live id as an update, and is idempotent per operation id.
-- [ ] The client RPC adapter seam has a Supabase implementation and a fake; the sync engine pushes creates in dependency order, retries with the same operation id, and converges on acknowledged entity ids.
-- [ ] Database tests cover creates, validation, reference dropping, idempotency and payload-hash reuse rejection, and revision assignment.
-- [ ] Engine tests with a fake RPC adapter cover dependency ordering, retry reuse, idempotent acknowledgment, and deterministic cell ids.
+- [x] The schema and migrations create the six entity types, sync streams, and the create-operation log with owner-only access for authenticated users.
+- [x] `sync_create_entity` validates fields and cell values against stored column definitions, drops references to missing/deleted targets, accepts a create over an existing live id as an update, and is idempotent per operation id.
+- [x] The client RPC adapter seam has a Supabase implementation and a fake; the sync engine pushes creates in dependency order, retries with the same operation id, and converges on acknowledged entity ids.
+- [x] Database tests cover creates, validation, reference dropping, idempotency and payload-hash reuse rejection, and revision assignment.
+- [x] Engine tests with a fake RPC adapter cover dependency ordering, retry reuse, idempotent acknowledgment, and deterministic cell ids.
 
 ## Sync edits and deletes
 

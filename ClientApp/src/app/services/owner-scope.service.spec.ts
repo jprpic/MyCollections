@@ -11,6 +11,7 @@ import {
     OwnerScopeService,
     SESSION_RESTORE_TIMEOUT_MS,
 } from './owner-scope.service';
+import { SyncEngine } from './sync-engine';
 import { SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 
 interface FakeAuth {
@@ -36,21 +37,29 @@ function createFakeAuth(initialized = false, user: User | null = null): FakeAuth
     };
 }
 
+function createFakeSyncEngine(): { requestSync: ReturnType<typeof vi.fn> } {
+    return { requestSync: vi.fn(async (_ownerId: string): Promise<void> => undefined) };
+}
+
 function configureDeferred(auth: FakeAuth): {
     repository: SyncRepository;
     databaseName: string;
+    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
     getOwnerScope: () => OwnerScopeService;
 } {
     const databaseName = `mycollections-owner-scope-test-${crypto.randomUUID()}`;
+    const syncEngine = createFakeSyncEngine();
     TestBed.configureTestingModule({
         providers: [
             { provide: SYNC_DATABASE_NAME, useValue: databaseName },
             { provide: AuthService, useValue: auth },
+            { provide: SyncEngine, useValue: syncEngine },
         ],
     });
     return {
         repository: TestBed.inject(SyncRepository),
         databaseName,
+        syncEngine,
         getOwnerScope: () => TestBed.inject(OwnerScopeService),
     };
 }
@@ -59,12 +68,14 @@ function configure(auth: FakeAuth): {
     repository: SyncRepository;
     databaseName: string;
     ownerScope: OwnerScopeService;
+    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
 } {
     const deferred = configureDeferred(auth);
     return {
         repository: deferred.repository,
         databaseName: deferred.databaseName,
         ownerScope: deferred.getOwnerScope(),
+        syncEngine: deferred.syncEngine,
     };
 }
 
@@ -100,6 +111,7 @@ describe('OwnerScopeService', () => {
             providers: [
                 { provide: SYNC_DATABASE_NAME, useValue: databaseName },
                 { provide: AuthService, useValue: auth },
+                { provide: SyncEngine, useValue: createFakeSyncEngine() },
             ],
         });
         const repository = TestBed.inject(SyncRepository);
@@ -255,5 +267,39 @@ describe('OwnerScopeService', () => {
         await expect(Promise.all([first, second])).resolves.toEqual(['account-a', 'account-a']);
         expect(claimSpy).toHaveBeenCalledTimes(1);
         expect(ownerScope.activeOwnerId()).toBe('account-a');
+    });
+
+    it('schedules sync once after a committed claim to an account scope', async () => {
+        const auth = createFakeAuth(true, makeUser('account-a'));
+        const { repository, getOwnerScope, syncEngine } = configureDeferred(auth);
+        await repository.create(GUEST_OWNER_ID, [collectionEntity('collection-1', 'Vinyls')]);
+        const ownerScope = getOwnerScope();
+        TestBed.flushEffects();
+
+        await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
+        await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
+
+        await vi.waitFor(() => {
+            expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        });
+        expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+
+        auth.user.set(null);
+        await expect(ownerScope.resolveOwnerId()).resolves.toBe(GUEST_OWNER_ID);
+        expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not schedule sync when the claim transaction fails', async () => {
+        const auth = createFakeAuth(true, makeUser('account-a'));
+        const { repository, getOwnerScope, syncEngine } = configureDeferred(auth);
+        await repository.create(GUEST_OWNER_ID, [collectionEntity('collection-1', 'Vinyls')]);
+        const ownerScope = getOwnerScope();
+        TestBed.flushEffects();
+        vi.spyOn(repository, 'claimScope').mockRejectedValueOnce(new Error('Claim failed'));
+
+        await expect(ownerScope.resolveOwnerId()).rejects.toThrow('Claim failed');
+
+        expect(ownerScope.activeOwnerId()).toBe(GUEST_OWNER_ID);
+        expect(syncEngine.requestSync).not.toHaveBeenCalled();
     });
 });

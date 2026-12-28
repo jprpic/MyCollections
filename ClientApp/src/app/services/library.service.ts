@@ -35,6 +35,7 @@ import {
     UpdateColumnResult,
     UpdateEntryResult,
 } from '../models/library.model';
+import { GUEST_OWNER_ID } from '../models/sync.model';
 import { nextBundlePosition, orderBundleMembers } from '../utils/bundle.utils';
 import { cellValueId } from '../utils/cell-id.utils';
 import {
@@ -48,6 +49,7 @@ import {
 } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
 import { getCollectionPreset } from '../utils/presets.utils';
+import { SyncEngine } from './sync-engine';
 import { EntityChild, EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
 import { OwnerScopeService } from './owner-scope.service';
 
@@ -143,6 +145,7 @@ function mapEntry(record: EntityRecord): Entry {
 export class LibraryService {
     private readonly ownerScope = inject(OwnerScopeService);
     private readonly repository = inject(SyncRepository);
+    private readonly syncEngine = inject(SyncEngine);
 
     async listCollections(): Promise<Collection[]> {
         const ownerId = await this.ownerScope.resolveOwnerId();
@@ -230,6 +233,7 @@ export class LibraryService {
         await this.repository.create(ownerId, [
             { entityType: 'bundle', id: bundleId, fields },
         ]);
+        this.notifyWritten(ownerId);
         return { status: 'created', bundle };
     }
 
@@ -263,6 +267,7 @@ export class LibraryService {
 
         if (patches.length > 0) {
             await this.repository.apply(ownerId, { patches });
+            this.notifyWritten(ownerId);
         }
         return {
             status: 'saved',
@@ -301,6 +306,7 @@ export class LibraryService {
             patches,
             deletes: [{ entityType: 'bundle', id: bundleId }],
         });
+        this.notifyWritten(ownerId);
         return { status: 'deleted' };
     }
 
@@ -344,6 +350,7 @@ export class LibraryService {
                 },
             ],
         });
+        this.notifyWritten(ownerId);
         return {
             status: 'added',
             collection: { ...collection, bundleId, bundlePosition },
@@ -384,6 +391,7 @@ export class LibraryService {
         }
 
         await this.repository.apply(ownerId, { patches });
+        this.notifyWritten(ownerId);
         return {
             status: 'removed',
             collection: { ...collection, bundleId: null, bundlePosition: null },
@@ -454,6 +462,7 @@ export class LibraryService {
         }
 
         await this.repository.create(ownerId, creates);
+        this.notifyWritten(ownerId);
 
         return { status: 'created', collection };
     }
@@ -526,6 +535,7 @@ export class LibraryService {
         }
 
         await this.repository.create(ownerId, creates);
+        this.notifyWritten(ownerId);
         return { status: 'created', row: { entry, values: normalized } };
     }
 
@@ -589,6 +599,7 @@ export class LibraryService {
 
         if (creates.length > 0 || patches.length > 0) {
             await this.repository.apply(ownerId, { creates, patches });
+            this.notifyWritten(ownerId);
         }
         return { status: 'saved', row: { entry, values: next } };
     }
@@ -606,6 +617,7 @@ export class LibraryService {
         await this.repository.apply(ownerId, {
             deletes: [{ entityType: 'entry', id: entryId, children }],
         });
+        this.notifyWritten(ownerId);
         return { status: 'deleted' };
     }
 
@@ -642,6 +654,7 @@ export class LibraryService {
 
         if (patches.length > 0) {
             await this.repository.apply(ownerId, { patches });
+            this.notifyWritten(ownerId);
         }
         return {
             status: 'saved',
@@ -680,6 +693,7 @@ export class LibraryService {
         await this.repository.apply(ownerId, {
             deletes: [{ entityType: 'collection', id: collectionId, children }],
         });
+        this.notifyWritten(ownerId);
         return { status: 'deleted' };
     }
 
@@ -730,6 +744,7 @@ export class LibraryService {
                 },
             },
         ]);
+        this.notifyWritten(ownerId);
         return { status: 'created', column };
     }
 
@@ -749,6 +764,7 @@ export class LibraryService {
             await this.repository.apply(ownerId, {
                 patches: [{ entityType: 'column', id: columnId, field: 'label', value: label }],
             });
+            this.notifyWritten(ownerId);
             return { status: 'saved', column: { ...current, label } };
         }
 
@@ -794,6 +810,7 @@ export class LibraryService {
 
         if (patches.length > 0) {
             await this.repository.apply(ownerId, { patches });
+            this.notifyWritten(ownerId);
         }
         return { status: 'saved', column: { ...current, label, enumValues: nextValues } };
     }
@@ -816,6 +833,7 @@ export class LibraryService {
         await this.repository.apply(ownerId, {
             deletes: [{ entityType: 'column', id: columnId, children }],
         });
+        this.notifyWritten(ownerId);
         return { status: 'deleted' };
     }
 
@@ -843,7 +861,13 @@ export class LibraryService {
             value: change.position,
         }));
         await this.repository.apply(ownerId, { patches });
+        this.notifyWritten(ownerId);
         return { status: 'reordered', columns: outcome.columns };
+    }
+
+    private notifyWritten(ownerId: string): void {
+        if (ownerId === GUEST_OWNER_ID) return;
+        void this.syncEngine.requestSync(ownerId).catch(() => undefined);
     }
 
     private normalizeValues(columns: Column[], values: CellValues): CellValues {

@@ -1,6 +1,7 @@
 import { Inject, Injectable, InjectionToken } from '@angular/core';
 
 import type { SyncEntityType, SyncOperationKind } from '../models/sync.model';
+import type { SyncCreateResult } from './sync-rpc';
 
 export interface EntityRecord {
     key: string;
@@ -526,6 +527,227 @@ export class SyncRepository {
             .sort((left, right) =>
                 left.createdAt - right.createdAt || left.key.localeCompare(right.key),
             );
+    }
+
+    /**
+     * Marks a create operation as submitted and clears any prior failure in one
+     * transaction, returning false when the operation no longer exists.
+     */
+    async markCreateSubmitted(ownerId: string, operationKey: string): Promise<boolean> {
+        const database = await this.openDatabase();
+        return new Promise<boolean>((resolve, reject) => {
+            const transaction = database.transaction(outboxStoreName, 'readwrite');
+            let found = false;
+            let failure: unknown;
+            transaction.oncomplete = () => resolve(found);
+            transaction.onabort = () => reject(
+                failure ?? transaction.error ?? new Error('IndexedDB write transaction failed.'),
+            );
+            try {
+                const outbox = transaction.objectStore(outboxStoreName);
+                const request = outbox.get(operationKey);
+                request.onsuccess = () => {
+                    const operation = request.result as OutboxOperation | undefined;
+                    if (!operation || operation.ownerId !== ownerId) return;
+                    found = true;
+                    outbox.put({ ...operation, submitted: true, failed: false });
+                };
+            } catch (error) {
+                failure = error;
+                try {
+                    transaction.abort();
+                } catch {
+                    reject(error);
+                }
+            }
+        });
+    }
+
+    /** Marks an existing operation as failed while retaining it for retry. */
+    async markOperationFailed(ownerId: string, operationKey: string): Promise<void> {
+        const database = await this.openDatabase();
+        return new Promise<void>((resolve, reject) => {
+            const transaction = database.transaction(outboxStoreName, 'readwrite');
+            let failure: unknown;
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(
+                failure ?? transaction.error ?? new Error('IndexedDB write transaction failed.'),
+            );
+            try {
+                const outbox = transaction.objectStore(outboxStoreName);
+                const request = outbox.get(operationKey);
+                request.onsuccess = () => {
+                    const operation = request.result as OutboxOperation | undefined;
+                    if (!operation || operation.ownerId !== ownerId) return;
+                    outbox.put({ ...operation, failed: true });
+                };
+            } catch (error) {
+                failure = error;
+                try {
+                    transaction.abort();
+                } catch {
+                    reject(error);
+                }
+            }
+        });
+    }
+
+    /**
+     * Applies the server's answer for a create in one transaction over entities and
+     * outbox. An accepted create records the revision and merges canonical fields
+     * without overwriting fields that have a pending patch; a dropped create removes
+     * the entity and all of its outbox operations.
+     */
+    async acknowledgeCreate(
+        ownerId: string,
+        entityType: SyncEntityType,
+        entityId: string,
+        result: SyncCreateResult,
+    ): Promise<void> {
+        const recordKey = entityKey(ownerId, entityType, entityId);
+        const createOperationKey = operationKey(ownerId, entityType, entityId, 'create');
+        await this.reconcileEntity(ownerId, entityType, entityId,
+            (entity, outbox, putEntity, removeEntity, removeOutbox) => {
+                const ownsEntity = (operation: OutboxOperation): boolean =>
+                    operation.ownerId === ownerId
+                    && operation.entityType === entityType
+                    && operation.entityId === entityId;
+
+                if (result.status === 'dropped') {
+                    removeEntity(recordKey);
+                    for (const [key, operation] of Array.from(outbox.entries())) {
+                        if (ownsEntity(operation)) removeOutbox(key);
+                    }
+                    return;
+                }
+
+                removeOutbox(createOperationKey);
+                if (!entity) return;
+
+                const pendingPatchFields = new Set<string>();
+                for (const operation of outbox.values()) {
+                    if (ownsEntity(operation)
+                        && operation.kind === 'patch'
+                        && operation.field !== null) {
+                        pendingPatchFields.add(operation.field);
+                    }
+                }
+
+                const mergedFields: Record<string, unknown> = { ...entity.fields };
+                for (const [field, value] of Object.entries(result.fields ?? {})) {
+                    if (pendingPatchFields.has(field)) continue;
+                    mergedFields[field] = value;
+                }
+                putEntity({
+                    ...entity,
+                    serverRevision: Math.max(
+                        entity.serverRevision ?? 0,
+                        result.serverRevision ?? 0,
+                    ),
+                    fields: mergedFields,
+                });
+            });
+    }
+
+    /** Removes an entity record and every outbox operation for it in one transaction. */
+    async retireEntity(
+        ownerId: string,
+        entityType: SyncEntityType,
+        entityId: string,
+    ): Promise<void> {
+        await this.reconcileEntity(ownerId, entityType, entityId,
+            (_entity, outbox, _putEntity, removeEntity, removeOutbox) => {
+                removeEntity(entityKey(ownerId, entityType, entityId));
+                for (const [key, operation] of Array.from(outbox.entries())) {
+                    if (operation.ownerId === ownerId
+                        && operation.entityType === entityType
+                        && operation.entityId === entityId) {
+                        removeOutbox(key);
+                    }
+                }
+            });
+    }
+
+    private async reconcileEntity(
+        ownerId: string,
+        entityType: SyncEntityType,
+        entityId: string,
+        reconcile: (
+            entity: EntityRecord | undefined,
+            outbox: Map<string, OutboxOperation>,
+            putEntity: (record: EntityRecord) => void,
+            removeEntity: (key: string) => void,
+            removeOutbox: (key: string) => void,
+        ) => void,
+    ): Promise<void> {
+        const database = await this.openDatabase();
+        const recordKey = entityKey(ownerId, entityType, entityId);
+        return new Promise<void>((resolve, reject) => {
+            const transaction = database.transaction(
+                [entitiesStoreName, outboxStoreName],
+                'readwrite',
+            );
+            let finished = false;
+            const fail = (error: unknown): void => {
+                if (finished) return;
+                finished = true;
+                reject(error);
+            };
+            transaction.oncomplete = () => {
+                if (finished) return;
+                finished = true;
+                resolve();
+            };
+            transaction.onabort = () => fail(
+                transaction.error ?? new Error('IndexedDB write transaction failed.'),
+            );
+
+            const entityStore = transaction.objectStore(entitiesStoreName);
+            const outboxStore = transaction.objectStore(outboxStoreName);
+            let pendingReads = 2;
+            let loadedEntity: EntityRecord | undefined;
+            let loadedOutbox: OutboxOperation[] = [];
+
+            const run = (): void => {
+                try {
+                    const entity = loadedEntity && loadedEntity.key === recordKey
+                        ? loadedEntity
+                        : undefined;
+                    const outbox = new Map(
+                        loadedOutbox.map((operation) => [operation.key, operation]),
+                    );
+                    const removeOutbox = (key: string): void => {
+                        outbox.delete(key);
+                        outboxStore.delete(key);
+                    };
+                    reconcile(
+                        entity,
+                        outbox,
+                        (record) => entityStore.put(record),
+                        (key) => entityStore.delete(key),
+                        removeOutbox,
+                    );
+                } catch (error) {
+                    fail(error);
+                    try {
+                        transaction.abort();
+                    } catch {
+                        // The transaction is already aborted.
+                    }
+                }
+            };
+
+            const entityRequest = entityStore.get(recordKey);
+            entityRequest.onsuccess = () => {
+                loadedEntity = entityRequest.result as EntityRecord | undefined;
+                if (--pendingReads === 0) run();
+            };
+            const outboxRequest = outboxStore.getAll();
+            outboxRequest.onsuccess = () => {
+                loadedOutbox = outboxRequest.result as OutboxOperation[];
+                if (--pendingReads === 0) run();
+            };
+        });
     }
 
     private async readOne<T>(storeName: string, key: string): Promise<T | undefined> {

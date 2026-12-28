@@ -779,4 +779,183 @@ describe('SyncRepository', () => {
         expect(await repository.readLive('account-1', 'column')).toEqual([]);
         expect(await repository.listOutbox('account-1')).toEqual([]);
     });
+
+    it('marks a create submitted, clears a prior failure, and reports absent operations', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'collection', id: 'collection-1', fields: { name: 'Vinyls' } },
+        ]);
+        const [operation] = await repository.listOutbox('account-1');
+
+        await repository.markOperationFailed('account-1', operation.key);
+        expect((await repository.listOutbox('account-1'))[0]).toMatchObject({
+            submitted: false,
+            failed: true,
+        });
+
+        expect(await repository.markCreateSubmitted('account-1', operation.key)).toBe(true);
+        expect((await repository.listOutbox('account-1'))[0]).toMatchObject({
+            submitted: true,
+            failed: false,
+        });
+        expect(await repository.markCreateSubmitted('account-1', 'missing-key')).toBe(false);
+        expect(await repository.markCreateSubmitted('other-owner', operation.key)).toBe(false);
+    });
+
+    it('marks an operation failed while retaining its operation id and create snapshot', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'bundle', id: 'bundle-1', fields: { name: 'Records' } },
+        ]);
+        const [operation] = await repository.listOutbox('account-1');
+        await repository.markCreateSubmitted('account-1', operation.key);
+        await repository.markOperationFailed('account-1', operation.key);
+
+        const [failed] = await repository.listOutbox('account-1');
+        expect(failed).toMatchObject({
+            key: operation.key,
+            submitted: true,
+            failed: true,
+            operationId: operation.operationId,
+            createFields: { name: 'Records' },
+        });
+    });
+
+    it('acknowledges a create by recording the revision, merging fields, and preserving pending patch fields', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            {
+                entityType: 'collection',
+                id: 'collection-1',
+                fields: { name: 'Local', description: 'Local desc' },
+            },
+        ]);
+        await repository.apply('account-1', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Edited locally',
+            }],
+        });
+
+        await repository.acknowledgeCreate('account-1', 'collection', 'collection-1', {
+            status: 'created',
+            entityType: 'collection',
+            entityId: 'collection-1',
+            serverRevision: 4,
+            fields: { name: 'Server', description: 'Server desc', visibility: 'private' },
+        });
+
+        const record = await repository.getLive('account-1', 'collection', 'collection-1');
+        expect(record?.serverRevision).toBe(4);
+        expect(record?.fields).toEqual({
+            name: 'Edited locally',
+            description: 'Server desc',
+            visibility: 'private',
+        });
+        const outbox = await repository.listOutbox('account-1');
+        expect(outbox.some((operation) => operation.kind === 'create')).toBe(false);
+        expect(outbox.some((operation) => operation.kind === 'patch' && operation.field === 'name'))
+            .toBe(true);
+    });
+
+    it('keeps the higher local revision when acknowledging with a lower revision', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'bundle', id: 'bundle-1', fields: { name: 'Local' } },
+        ]);
+        await repository.acknowledgeCreate('account-1', 'bundle', 'bundle-1', {
+            status: 'created',
+            entityType: 'bundle',
+            entityId: 'bundle-1',
+            serverRevision: 5,
+            fields: { name: 'Server' },
+        });
+        await repository.acknowledgeCreate('account-1', 'bundle', 'bundle-1', {
+            status: 'idempotent',
+            entityType: 'bundle',
+            entityId: 'bundle-1',
+            serverRevision: 2,
+            fields: { name: 'Server' },
+        });
+
+        const record = await repository.getLive('account-1', 'bundle', 'bundle-1');
+        expect(record?.serverRevision).toBe(5);
+    });
+
+    it('removes the entity and every outbox operation when a create is dropped', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: '2026-12-27T10:00:00.000Z' },
+            },
+        ]);
+        await repository.apply('account-1', {
+            patches: [{ entityType: 'entry', id: 'entry-1', field: 'note', value: 'x' }],
+        });
+
+        await repository.acknowledgeCreate('account-1', 'entry', 'entry-1', {
+            status: 'dropped',
+            entityType: 'entry',
+            entityId: 'entry-1',
+            serverRevision: null,
+            fields: null,
+        });
+
+        expect(await repository.getLive('account-1', 'entry', 'entry-1')).toBeNull();
+        expect(await repository.listOutbox('account-1')).toEqual([]);
+    });
+
+    it('retires an entity and all its outbox operations atomically', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'column', id: 'column-1', fields: { collectionId: 'collection-1', label: 'Name' } },
+            { entityType: 'column', id: 'column-2', fields: { collectionId: 'collection-1', label: 'Year' } },
+        ]);
+        await repository.apply('account-1', {
+            patches: [{ entityType: 'column', id: 'column-1', field: 'label', value: 'Title' }],
+        });
+        await repository.retireEntity('account-1', 'column', 'column-1');
+
+        expect(await repository.getLive('account-1', 'column', 'column-1')).toBeNull();
+        expect(await repository.getLive('account-1', 'column', 'column-2')).not.toBeNull();
+        const outbox = await repository.listOutbox('account-1');
+        expect(outbox.map((operation) => operation.entityId)).toEqual(['column-2']);
+    });
+
+    it('aborts a retirement without partial changes when the transaction fails', async () => {
+        const repository = createRepository();
+        await repository.create('account-1', [
+            { entityType: 'column', id: 'column-1', fields: { collectionId: 'collection-1', label: 'Name' } },
+        ]);
+        await repository.apply('account-1', {
+            patches: [{ entityType: 'column', id: 'column-1', field: 'label', value: 'Title' }],
+        });
+        const outboxBefore = await repository.listOutbox('account-1');
+
+        const originalDelete = IDBObjectStore.prototype.delete;
+        let deleteCount = 0;
+        const deleteSpy = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (
+            this: IDBObjectStore,
+            key: IDBValidKey | IDBKeyRange,
+        ) {
+            deleteCount++;
+            if (deleteCount === 2) throw new Error('Simulated retire failure');
+            return originalDelete.call(this, key);
+        });
+
+        try {
+            await expect(repository.retireEntity('account-1', 'column', 'column-1'))
+                .rejects.toThrow('Simulated retire failure');
+        } finally {
+            deleteSpy.mockRestore();
+        }
+
+        expect(deleteCount).toBe(2);
+        expect(await repository.getLive('account-1', 'column', 'column-1')).not.toBeNull();
+        expect(await repository.listOutbox('account-1')).toEqual(outboxBefore);
+    });
 });
