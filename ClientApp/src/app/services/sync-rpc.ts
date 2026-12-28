@@ -5,6 +5,10 @@ import { AuthService } from './auth.service';
 
 export type SyncCreateStatus = 'created' | 'updated' | 'idempotent' | 'dropped';
 
+export type SyncPatchStatus = 'patched' | 'idempotent' | 'dropped';
+
+export type SyncDeleteStatus = 'deleted' | 'idempotent' | 'dropped';
+
 export interface SyncCreateRequest {
     ownerId: string;
     entityType: SyncEntityType;
@@ -23,8 +27,44 @@ export interface SyncCreateResult {
     fields: Record<string, unknown> | null;
 }
 
+export interface SyncPatchRequest {
+    ownerId: string;
+    entityType: SyncEntityType;
+    entityId: string;
+    operationId: string;
+    field: string;
+    value: unknown;
+}
+
+export interface SyncPatchResult {
+    status: SyncPatchStatus;
+    entityType: SyncEntityType;
+    entityId: string;
+    /** Null only when the response status is `dropped`. */
+    serverRevision: number | null;
+    /** Null only when the response status is `dropped`. */
+    fields: Record<string, unknown> | null;
+}
+
+export interface SyncDeleteRequest {
+    ownerId: string;
+    entityType: SyncEntityType;
+    entityId: string;
+    operationId: string;
+}
+
+export interface SyncDeleteResult {
+    status: SyncDeleteStatus;
+    entityType: SyncEntityType;
+    entityId: string;
+    /** Null only when the response status is `dropped`. */
+    serverRevision: number | null;
+}
+
 export interface SyncRpcAdapter {
     create(request: SyncCreateRequest): Promise<SyncCreateResult>;
+    patch(request: SyncPatchRequest): Promise<SyncPatchResult>;
+    delete(request: SyncDeleteRequest): Promise<SyncDeleteResult>;
 }
 
 const syncEntityTypes: readonly SyncEntityType[] = [
@@ -39,6 +79,18 @@ const syncEntityTypes: readonly SyncEntityType[] = [
 const syncCreateStatuses: readonly SyncCreateStatus[] = [
     'created',
     'updated',
+    'idempotent',
+    'dropped',
+];
+
+const syncPatchStatuses: readonly SyncPatchStatus[] = [
+    'patched',
+    'idempotent',
+    'dropped',
+];
+
+const syncDeleteStatuses: readonly SyncDeleteStatus[] = [
+    'deleted',
     'idempotent',
     'dropped',
 ];
@@ -129,6 +181,102 @@ function parseResponse(request: SyncCreateRequest, data: unknown): SyncCreateRes
     };
 }
 
+function parsePatchResponse(request: SyncPatchRequest, data: unknown): SyncPatchResult {
+    if (!isRecord(data)) {
+        throw new Error('Sync response is malformed.');
+    }
+
+    const status = data['status'];
+    if (typeof status !== 'string'
+        || !(syncPatchStatuses as readonly string[]).includes(status)) {
+        throw new Error('Sync response status is invalid.');
+    }
+
+    const entityType = data['entity_type'];
+    if (typeof entityType !== 'string'
+        || !(syncEntityTypes as readonly string[]).includes(entityType)) {
+        throw new Error('Sync response entity type is invalid.');
+    }
+    if (entityType !== request.entityType) {
+        throw new Error('Sync response entity type does not match the request.');
+    }
+
+    const entityId = data['entity_id'];
+    if (typeof entityId !== 'string' || entityId !== request.entityId) {
+        throw new Error('Sync response entity id does not match the request.');
+    }
+
+    if (status === 'dropped') {
+        return {
+            status,
+            entityType: request.entityType,
+            entityId,
+            serverRevision: null,
+            fields: null,
+        };
+    }
+
+    const revision = data['server_revision'];
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) {
+        throw new Error('Sync response revision is missing.');
+    }
+
+    return {
+        status: status as SyncPatchStatus,
+        entityType: request.entityType,
+        entityId,
+        serverRevision: revision,
+        fields: normalizeFields(data['fields']),
+    };
+}
+
+function parseDeleteResponse(request: SyncDeleteRequest, data: unknown): SyncDeleteResult {
+    if (!isRecord(data)) {
+        throw new Error('Sync response is malformed.');
+    }
+
+    const status = data['status'];
+    if (typeof status !== 'string'
+        || !(syncDeleteStatuses as readonly string[]).includes(status)) {
+        throw new Error('Sync response status is invalid.');
+    }
+
+    const entityType = data['entity_type'];
+    if (typeof entityType !== 'string'
+        || !(syncEntityTypes as readonly string[]).includes(entityType)) {
+        throw new Error('Sync response entity type is invalid.');
+    }
+    if (entityType !== request.entityType) {
+        throw new Error('Sync response entity type does not match the request.');
+    }
+
+    const entityId = data['entity_id'];
+    if (typeof entityId !== 'string' || entityId !== request.entityId) {
+        throw new Error('Sync response entity id does not match the request.');
+    }
+
+    if (status === 'dropped') {
+        return {
+            status,
+            entityType: request.entityType,
+            entityId,
+            serverRevision: null,
+        };
+    }
+
+    const revision = data['server_revision'];
+    if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 0) {
+        throw new Error('Sync response revision is missing.');
+    }
+
+    return {
+        status: status as SyncDeleteStatus,
+        entityType: request.entityType,
+        entityId,
+        serverRevision: revision,
+    };
+}
+
 /**
  * The only place that calls the sync RPC and parses its response envelope. Field names
  * cross the wire unchanged (camelCase domain names); only `createdAt` is normalized to
@@ -148,6 +296,30 @@ export class SupabaseSyncRpcAdapter implements SyncRpcAdapter {
         });
         if (error) throw toError(error);
         return parseResponse(request, data);
+    }
+
+    async patch(request: SyncPatchRequest): Promise<SyncPatchResult> {
+        const { data, error } = await this.auth.client.rpc('sync_patch_entity', {
+            p_owner_id: request.ownerId,
+            p_entity_type: request.entityType,
+            p_entity_id: request.entityId,
+            p_operation_id: request.operationId,
+            p_field_name: request.field,
+            p_field_value: request.value,
+        });
+        if (error) throw toError(error);
+        return parsePatchResponse(request, data);
+    }
+
+    async delete(request: SyncDeleteRequest): Promise<SyncDeleteResult> {
+        const { data, error } = await this.auth.client.rpc('sync_delete_entity', {
+            p_owner_id: request.ownerId,
+            p_entity_type: request.entityType,
+            p_entity_id: request.entityId,
+            p_operation_id: request.operationId,
+        });
+        if (error) throw toError(error);
+        return parseDeleteResponse(request, data);
     }
 }
 

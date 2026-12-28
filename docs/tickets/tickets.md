@@ -226,17 +226,19 @@ Design: [Trigger sync at the commit seam](./trigger-sync-at-the-commit-seam-impl
 
 ## Sync edits and deletes
 
+Design: [Sync edits and deletes](./sync-edits-and-deletes-implementation-design.md)
+
 **Why:** Editing one cell or deleting a row must be a small, safe operation that converges across devices and never resurrects deleted data.
 
 **What to build:** The edit and delete side of the protocol. `sync_patch_entity` validates a single field against the entity type and, for a cell, against the column's current type and enum membership; when the target entity, column, or its collection is deleted the response is `dropped` rather than an error. `sync_delete_entity` writes an idempotent tombstone and cascades: a collection deletes its columns, entries, and cells; a column deletes its cells; an entry deletes its cells; a bundle detaches its collections. On the client the sync engine sends patches (only changed fields) and then deletes, reuses the operation id on retry, retires a local pending write when the server answers `dropped`, treats deletes as winning over concurrent edits, and marks an entity's sync state failed when an operation fails until a retry succeeds.
 
 **Blocked by:** Sync new entities to Supabase
 
-- [ ] `sync_patch_entity` validates each field against the entity type and column definition, answers `dropped` for deleted targets (including a deleted column or collection), and is idempotent.
-- [ ] `sync_delete_entity` is idempotent and cascades per the delete rules, including detaching a deleted bundle's collections.
-- [ ] The sync engine sends minimal per-field patches and deletes, retries with the same operation id, and retires local pending writes on `dropped`.
-- [ ] Failed operations mark their entity's sync state failed until a retry succeeds; deletes win over concurrent edits.
-- [ ] Database tests cover patch validation, dropped responses, cascades, and delete idempotency; engine tests cover dropped-write retirement, failed-state marking, and delete cascade processing.
+- [x] `sync_patch_entity` validates each field against the entity type and column definition, answers `dropped` for deleted targets (including a deleted column or collection), and is idempotent.
+- [x] `sync_delete_entity` is idempotent and cascades per the delete rules, including detaching a deleted bundle's collections.
+- [x] The sync engine sends minimal per-field patches and deletes, retries with the same operation id, and retires local pending writes on `dropped`.
+- [x] Failed operations mark their entity's sync state failed until a retry succeeds; deletes win over concurrent edits.
+- [x] Database tests cover patch validation, dropped responses, cascades, and delete idempotency; engine tests cover dropped-write retirement, failed-state marking, and delete cascade processing.
 
 ## Pull remote changes into the local store
 

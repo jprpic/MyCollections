@@ -3,7 +3,15 @@ import { Injectable, inject } from '@angular/core';
 import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import { GUEST_OWNER_ID, SyncEntityType } from '../models/sync.model';
 import { OutboxOperation, SyncRepository } from './sync-repository';
-import { SYNC_RPC, SyncCreateRequest, SyncCreateResult } from './sync-rpc';
+import {
+    SYNC_RPC,
+    SyncCreateRequest,
+    SyncCreateResult,
+    SyncDeleteRequest,
+    SyncDeleteResult,
+    SyncPatchRequest,
+    SyncPatchResult,
+} from './sync-rpc';
 
 type DependencyState = 'ready' | 'unacknowledged' | 'missing';
 
@@ -64,24 +72,28 @@ export class SyncEngine {
     }
 
     private async runRound(ownerId: string): Promise<void> {
+        await this.processCreates(ownerId);
+        await this.processPatches(ownerId);
+        await this.processDeletes(ownerId);
+    }
+
+    private async processCreates(ownerId: string): Promise<void> {
         const operations = await this.repository.listOutbox(ownerId);
         const creates = operations
             .filter((operation) => operation.kind === 'create')
             .sort(compareOperations);
-        if (creates.length === 0) return;
-
         for (const operation of creates) {
             await this.processCreate(ownerId, operation);
         }
     }
 
     private async processCreate(ownerId: string, operation: OutboxOperation): Promise<void> {
-        const entity = await this.repository.getLive(
+        const record = await this.repository.getRecord(
             ownerId,
             operation.entityType,
             operation.entityId,
         );
-        if (!entity) {
+        if (!record) {
             await this.repository.retireEntity(
                 ownerId,
                 operation.entityType,
@@ -89,11 +101,12 @@ export class SyncEngine {
             );
             return;
         }
+        if (record.deletedLocally) return;
 
-        const dependency = await this.checkCreateDependencies(
+        const dependency = await this.checkDependencies(
             ownerId,
             operation.entityType,
-            entity.fields,
+            record.fields,
         );
         if (dependency === 'missing') {
             await this.repository.retireEntity(
@@ -105,19 +118,19 @@ export class SyncEngine {
         }
         if (dependency === 'unacknowledged') return;
 
-        if (!operation.operationId) {
+        const submitted = await this.repository.markOperationSubmitted(ownerId, operation.key);
+        if (!submitted) return;
+        if (!submitted.operationId) {
             await this.repository.markOperationFailed(ownerId, operation.key);
             return;
         }
-
-        if (!(await this.repository.markCreateSubmitted(ownerId, operation.key))) return;
 
         const request: SyncCreateRequest = {
             ownerId,
             entityType: operation.entityType,
             entityId: operation.entityId,
-            operationId: operation.operationId,
-            fields: operation.createFields ?? entity.fields,
+            operationId: submitted.operationId,
+            fields: submitted.createFields ?? record.fields,
         };
 
         let result: SyncCreateResult;
@@ -137,6 +150,124 @@ export class SyncEngine {
         );
     }
 
+    private async processPatches(ownerId: string): Promise<void> {
+        const operations = await this.repository.listOutbox(ownerId);
+        const patches = operations
+            .filter((operation) => operation.kind === 'patch')
+            .sort(compareOperations);
+        for (const operation of patches) {
+            await this.processPatch(ownerId, operation);
+        }
+    }
+
+    private async processPatch(ownerId: string, operation: OutboxOperation): Promise<void> {
+        const entity = await this.repository.getLive(
+            ownerId,
+            operation.entityType,
+            operation.entityId,
+        );
+        if (!entity) {
+            await this.repository.retireOperation(ownerId, operation.key);
+            return;
+        }
+        if (entity.serverRevision === null) return;
+
+        const dependency = await this.checkDependencies(
+            ownerId,
+            operation.entityType,
+            entity.fields,
+        );
+        if (dependency === 'missing') {
+            await this.repository.retireEntity(
+                ownerId,
+                operation.entityType,
+                operation.entityId,
+            );
+            return;
+        }
+        if (dependency === 'unacknowledged') return;
+
+        const submitted = await this.repository.markOperationSubmitted(ownerId, operation.key);
+        if (!submitted) return;
+        if (submitted.field === null || !submitted.operationId) {
+            await this.repository.markOperationFailed(ownerId, operation.key);
+            return;
+        }
+
+        const request: SyncPatchRequest = {
+            ownerId,
+            entityType: submitted.entityType,
+            entityId: submitted.entityId,
+            operationId: submitted.operationId,
+            field: submitted.field,
+            value: submitted.value,
+        };
+
+        let result: SyncPatchResult;
+        try {
+            result = await this.rpc.patch(request);
+            this.assertPatchResultMatches(request, result);
+        } catch {
+            await this.repository.markOperationFailed(ownerId, operation.key);
+            return;
+        }
+
+        if (result.status === 'dropped') {
+            await this.repository.retireEntity(
+                ownerId,
+                submitted.entityType,
+                submitted.entityId,
+            );
+            return;
+        }
+
+        await this.repository.acknowledgePatch(
+            ownerId,
+            submitted.entityType,
+            submitted.entityId,
+            submitted.field,
+            submitted.version,
+            result,
+        );
+    }
+
+    private async processDeletes(ownerId: string): Promise<void> {
+        const operations = await this.repository.listOutbox(ownerId);
+        const deletes = operations
+            .filter((operation) => operation.kind === 'delete')
+            .sort(compareOperations);
+        for (const operation of deletes) {
+            await this.processDelete(ownerId, operation);
+        }
+    }
+
+    private async processDelete(ownerId: string, operation: OutboxOperation): Promise<void> {
+        const submitted = await this.repository.markOperationSubmitted(ownerId, operation.key);
+        if (!submitted) return;
+        if (!submitted.operationId) {
+            await this.repository.markOperationFailed(ownerId, operation.key);
+            return;
+        }
+
+        const request: SyncDeleteRequest = {
+            ownerId,
+            entityType: submitted.entityType,
+            entityId: submitted.entityId,
+            operationId: submitted.operationId,
+        };
+
+        let result: SyncDeleteResult;
+        try {
+            result = await this.rpc.delete(request);
+            this.assertDeleteResultMatches(request, result);
+        } catch {
+            await this.repository.markOperationFailed(ownerId, operation.key);
+            return;
+        }
+
+        await this.repository.retireEntity(ownerId, submitted.entityType, submitted.entityId);
+    }
+
     private assertResultMatches(request: SyncCreateRequest, result: SyncCreateResult): void {
         if (result.entityType !== request.entityType || result.entityId !== request.entityId) {
             throw new Error('Sync response did not match the request.');
@@ -150,7 +281,33 @@ export class SyncEngine {
         }
     }
 
-    private async checkCreateDependencies(
+    private assertPatchResultMatches(request: SyncPatchRequest, result: SyncPatchResult): void {
+        if (result.entityType !== request.entityType || result.entityId !== request.entityId) {
+            throw new Error('Sync response did not match the request.');
+        }
+        if (!['patched', 'idempotent', 'dropped'].includes(result.status)) {
+            throw new Error('Sync response status is invalid.');
+        }
+        if (result.status !== 'dropped'
+            && (typeof result.serverRevision !== 'number' || result.fields === null)) {
+            throw new Error('Sync response is missing its revision or fields.');
+        }
+    }
+
+    private assertDeleteResultMatches(request: SyncDeleteRequest, result: SyncDeleteResult): void {
+        if (result.entityType !== request.entityType || result.entityId !== request.entityId) {
+            throw new Error('Sync response did not match the request.');
+        }
+        if (!['deleted', 'idempotent', 'dropped'].includes(result.status)) {
+            throw new Error('Sync response status is invalid.');
+        }
+        if (result.status !== 'dropped'
+            && typeof result.serverRevision !== 'number') {
+            throw new Error('Sync response is missing its revision.');
+        }
+    }
+
+    private async checkDependencies(
         ownerId: string,
         entityType: SyncEntityType,
         fields: Record<string, unknown>,

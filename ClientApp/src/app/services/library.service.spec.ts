@@ -551,7 +551,7 @@ describe('LibraryService', () => {
         );
         expect(patchFor(columns.name.id)).toBeUndefined();
         expect(patchFor(columns.count.id)).toMatchObject({
-            value: 2, version: 1, submitted: false, operationId: null,
+            value: 2, version: 1, submitted: false, operationId: expect.any(String),
         });
         expect(patchFor(columns.price.id)).toMatchObject({ value: null });
         expect(patchFor(columns.made.id)).toMatchObject({ value: null });

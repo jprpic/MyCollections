@@ -322,7 +322,7 @@ describe('SyncEngine', () => {
         expect(rpc.requests).toHaveLength(1);
     });
 
-    it('merges canonical fields without clobbering a pending patch and ignores patch operations', async () => {
+    it('merges canonical fields without clobbering a pending patch, then sends the patch', async () => {
         const { repository, engine, rpc } = configure();
         await repository.create('account-a', [collectionEntity('collection-1')]);
         await repository.apply('account-a', {
@@ -352,6 +352,13 @@ describe('SyncEngine', () => {
 
         expect(rpc.requests).toHaveLength(1);
         expect(rpc.requests[0].fields['name']).toBe('Records');
+        expect(rpc.patchRequests).toHaveLength(1);
+        expect(rpc.patchRequests[0]).toMatchObject({
+            entityType: 'collection',
+            entityId: 'collection-1',
+            field: 'name',
+            value: 'Edited locally',
+        });
         const record = await repository.getLive('account-a', 'collection', 'collection-1');
         expect(record).toMatchObject({ serverRevision: 2 });
         expect(record?.fields).toMatchObject({
@@ -359,8 +366,7 @@ describe('SyncEngine', () => {
             description: 'Server description',
             visibility: 'private',
         });
-        expect((await repository.listOutbox('account-a')).map((operation) => operation.kind))
-            .toEqual(['patch']);
+        expect(await repository.listOutbox('account-a')).toEqual([]);
     });
 
     it('sends a cell create with the deterministic cellValueId', async () => {
@@ -532,5 +538,505 @@ describe('SyncEngine', () => {
             expect(operation).toMatchObject({ submitted: true, failed: true });
             expect(await repository.getLive('account-a', 'bundle', 'bundle-1')).not.toBeNull();
         }
+    });
+
+    it('sends creates, then patches, then deletes in descriptor order', async () => {
+        const { repository, engine, rpc } = configure();
+        const order: string[] = [];
+        rpc.handler = (request) => {
+            order.push(`create:${request.entityType}:${request.entityId}`);
+            return createdResult(request);
+        };
+        rpc.patchHandler = (request) => {
+            order.push(`patch:${request.entityType}:${request.entityId}:${request.field}`);
+            return {
+                status: 'patched',
+                entityType: request.entityType,
+                entityId: request.entityId,
+                serverRevision: 2,
+                fields: { [request.field]: request.value },
+            };
+        };
+        rpc.deleteHandler = (request) => {
+            order.push(`delete:${request.entityType}:${request.entityId}`);
+            return {
+                status: 'deleted',
+                entityType: request.entityType,
+                entityId: request.entityId,
+                serverRevision: 2,
+            };
+        };
+
+        await repository.create('account-a', [
+            collectionEntity('collection-1'),
+            bundleEntity('bundle-1'),
+            bundleEntity('bundle-2'),
+            columnEntity('column-1', 'collection-1'),
+        ]);
+        await engine.requestSync('account-a');
+        order.length = 0;
+
+        await repository.apply('account-a', {
+            creates: [entryEntity('entry-1', 'collection-1')],
+            patches: [
+                { entityType: 'column', id: 'column-1', field: 'label', value: 'Title' },
+                { entityType: 'collection', id: 'collection-1', field: 'name', value: 'Records' },
+            ],
+            deletes: [{ entityType: 'bundle', id: 'bundle-2' }],
+        });
+        await engine.requestSync('account-a');
+
+        expect(order).toEqual([
+            'create:entry:entry-1',
+            'patch:collection:collection-1:name',
+            'patch:column:column-1:label',
+            'delete:bundle:bundle-2',
+        ]);
+        expect(rpc.patchRequests).toHaveLength(2);
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('sends a minimal per-field patch request with the operation id', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'description',
+                value: 'New description',
+            }],
+        });
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toHaveLength(1);
+        const sent = rpc.patchRequests[0];
+        expect(sent).toMatchObject({
+            ownerId: 'account-a',
+            entityType: 'collection',
+            entityId: 'collection-1',
+            field: 'description',
+            value: 'New description',
+        });
+        expect(sent.operationId).toEqual(expect.any(String));
+        expect(sent.operationId.length).toBeGreaterThan(0);
+        expect(Object.keys(sent)).not.toContain('fields');
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+        const record = await repository.getLive('account-a', 'collection', 'collection-1');
+        expect(record?.fields['description']).toBe('New description');
+    });
+
+    it('defers a patch while its entity create is unacknowledged', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Edited',
+            }],
+        });
+        rpc.handler = () => { throw new Error('network'); };
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toEqual([]);
+        const outbox = await repository.listOutbox('account-a');
+        expect(outbox.find((operation) => operation.kind === 'patch'))
+            .toMatchObject({ submitted: false, failed: false });
+        expect(outbox.find((operation) => operation.kind === 'create'))
+            .toMatchObject({ submitted: true, failed: true });
+    });
+
+    it('defers a cell patch until its parents are acknowledged', async () => {
+        const { repository, engine, rpc } = configure();
+        const entryId = 'entry-1';
+        const columnId = 'column-1';
+        const cellId = cellValueId(entryId, columnId);
+        await repository.create('account-a', [
+            collectionEntity('collection-1'),
+            columnEntity(columnId, 'collection-1'),
+            entryEntity(entryId, 'collection-1'),
+            cellEntity(cellId, 'collection-1', entryId, columnId),
+        ]);
+        let failEntry = true;
+        rpc.handler = (request) => {
+            if (request.entityType === 'entry' && failEntry) throw new Error('network');
+            return createdResult(request);
+        };
+        await repository.apply('account-a', {
+            patches: [{ entityType: 'entry_value', id: cellId, field: 'value', value: 'Edited' }],
+        });
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toEqual([]);
+
+        failEntry = false;
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toHaveLength(1);
+        expect(rpc.patchRequests[0]).toMatchObject({
+            entityType: 'entry_value',
+            entityId: cellId,
+            field: 'value',
+            value: 'Edited',
+        });
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('retires the entity and its operations when the server drops a patch', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            patches: [
+                { entityType: 'collection', id: 'collection-1', field: 'name', value: 'A' },
+                { entityType: 'collection', id: 'collection-1', field: 'description', value: 'B' },
+            ],
+        });
+        rpc.patchHandler = (request) => ({
+            status: 'dropped',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: null,
+            fields: null,
+        });
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toHaveLength(1);
+        expect(await repository.getLive('account-a', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+
+        await engine.requestSync('account-a');
+        expect(rpc.patchRequests).toHaveLength(1);
+    });
+
+    it('marks a failed patch and retries it with the same operation id', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Edited',
+            }],
+        });
+        rpc.patchHandler = () => { throw new Error('boom'); };
+
+        await expect(engine.requestSync('account-a')).resolves.toBeUndefined();
+
+        expect(rpc.patchRequests).toHaveLength(1);
+        const failed = (await repository.listOutbox('account-a'))[0];
+        expect(failed).toMatchObject({ kind: 'patch', submitted: true, failed: true });
+
+        rpc.patchHandler = (request) => ({
+            status: 'patched',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: 2,
+            fields: { name: request.value },
+        });
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toHaveLength(2);
+        expect(rpc.patchRequests[1].operationId).toBe(rpc.patchRequests[0].operationId);
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('keeps a newer coalesced patch when an older acknowledgement arrives', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'First edit',
+            }],
+        });
+
+        let release!: () => void;
+        const blocked = new Promise<void>((resolve) => { release = resolve; });
+        let firstPatch = true;
+        rpc.patchHandler = async (request) => {
+            if (firstPatch) {
+                firstPatch = false;
+                await blocked;
+            }
+            return {
+                status: 'patched',
+                entityType: request.entityType,
+                entityId: request.entityId,
+                serverRevision: 2,
+                fields: { name: request.value },
+            };
+        };
+
+        const round = engine.requestSync('account-a');
+        await vi.waitFor(() => {
+            expect(rpc.patchRequests).toHaveLength(1);
+        });
+        await repository.apply('account-a', {
+            patches: [{
+                entityType: 'collection',
+                id: 'collection-1',
+                field: 'name',
+                value: 'Second edit',
+            }],
+        });
+        release();
+        await round;
+
+        const outbox = await repository.listOutbox('account-a');
+        const remaining = outbox.find((operation) => operation.kind === 'patch')!;
+        expect(remaining).toMatchObject({ field: 'name', value: 'Second edit', version: 2 });
+        expect(remaining.operationId).not.toBe(rpc.patchRequests[0].operationId);
+        expect((await repository.getLive('account-a', 'collection', 'collection-1'))
+            ?.fields['name']).toBe('Second edit');
+    });
+
+    it('retires an orphan patch operation without calling the adapter or touching a pending delete', async () => {
+        const { databaseName, repository, engine, rpc } = configure();
+        await repository.listOutbox('account-a');
+        await putRaw(databaseName, 'entities', {
+            key: JSON.stringify(['account-a', 'collection', 'collection-1']),
+            ownerId: 'account-a',
+            entityType: 'collection',
+            id: 'collection-1',
+            serverRevision: 1,
+            deletedLocally: true,
+            fields: { name: 'Gone' },
+        });
+        await putRaw(databaseName, 'outbox', {
+            key: JSON.stringify(['account-a', 'collection', 'collection-1', 'patch', 'name']),
+            ownerId: 'account-a',
+            entityType: 'collection',
+            entityId: 'collection-1',
+            kind: 'patch',
+            field: 'name',
+            value: 'Ghost edit',
+            version: 1,
+            operationId: 'patch-op',
+            submitted: false,
+            createFields: null,
+            failed: false,
+            createdAt: 1,
+        });
+        await putRaw(databaseName, 'outbox', {
+            key: JSON.stringify(['account-a', 'collection', 'collection-1', 'delete', null]),
+            ownerId: 'account-a',
+            entityType: 'collection',
+            entityId: 'collection-1',
+            kind: 'delete',
+            field: null,
+            value: null,
+            version: 1,
+            operationId: 'delete-op',
+            submitted: false,
+            createFields: null,
+            failed: false,
+            createdAt: 2,
+        });
+        rpc.deleteHandler = (request) => ({
+            status: 'dropped',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: null,
+        });
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.patchRequests).toEqual([]);
+        expect(rpc.deleteRequests).toHaveLength(1);
+        expect(rpc.deleteRequests[0].operationId).toBe('delete-op');
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+        expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
+    });
+
+    it('sends a delete with its operation id, retires the tombstone, and treats dropped as retired', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1'), bundleEntity('bundle-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            deletes: [
+                { entityType: 'collection', id: 'collection-1' },
+                { entityType: 'bundle', id: 'bundle-1' },
+            ],
+        });
+        rpc.deleteHandler = (request) => request.entityType === 'collection'
+            ? {
+                status: 'dropped',
+                entityType: request.entityType,
+                entityId: request.entityId,
+                serverRevision: null,
+            }
+            : {
+                status: 'deleted',
+                entityType: request.entityType,
+                entityId: request.entityId,
+                serverRevision: 3,
+            };
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.deleteRequests.map((request) => request.entityType))
+            .toEqual(['bundle', 'collection']);
+        expect(rpc.deleteRequests[0]).toMatchObject({
+            ownerId: 'account-a',
+            entityId: 'bundle-1',
+        });
+        expect(rpc.deleteRequests[0].operationId).toEqual(expect.any(String));
+        expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.getRecord('account-a', 'bundle', 'bundle-1')).toBeNull();
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('marks a failed delete and retries it with the same operation id', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [bundleEntity('bundle-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            deletes: [{ entityType: 'bundle', id: 'bundle-1' }],
+        });
+        rpc.deleteHandler = () => { throw new Error('boom'); };
+
+        await expect(engine.requestSync('account-a')).resolves.toBeUndefined();
+
+        expect(rpc.deleteRequests).toHaveLength(1);
+        const failed = (await repository.listOutbox('account-a'))[0];
+        expect(failed).toMatchObject({ kind: 'delete', submitted: true, failed: true });
+        expect(await repository.getRecord('account-a', 'bundle', 'bundle-1'))
+            .toMatchObject({ deletedLocally: true });
+
+        rpc.deleteHandler = (request) => ({
+            status: 'idempotent',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: 2,
+        });
+        await engine.requestSync('account-a');
+
+        expect(rpc.deleteRequests).toHaveLength(2);
+        expect(rpc.deleteRequests[1].operationId).toBe(rpc.deleteRequests[0].operationId);
+        expect(await repository.getRecord('account-a', 'bundle', 'bundle-1')).toBeNull();
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('treats a malformed or mismatched patch or delete response as a failed operation', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            patches: [{ entityType: 'collection', id: 'collection-1', field: 'name', value: 'X' }],
+        });
+        rpc.patchHandler = (request) => ({
+            status: 'patched',
+            entityType: request.entityType,
+            entityId: 'wrong-entity',
+            serverRevision: 2,
+            fields: { name: 'X' },
+        });
+
+        await engine.requestSync('account-a');
+        expect((await repository.listOutbox('account-a'))[0])
+            .toMatchObject({ kind: 'patch', submitted: true, failed: true });
+
+        rpc.patchHandler = (request) => ({
+            status: 'patched',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: null,
+            fields: null,
+        });
+        await engine.requestSync('account-a');
+        expect((await repository.listOutbox('account-a'))[0])
+            .toMatchObject({ kind: 'patch', submitted: true, failed: true });
+
+        rpc.patchHandler = null;
+        await engine.requestSync('account-a');
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+
+        await repository.apply('account-a', {
+            deletes: [{ entityType: 'collection', id: 'collection-1' }],
+        });
+        rpc.deleteHandler = (request) => ({
+            status: 'deleted',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: null,
+        });
+        await engine.requestSync('account-a');
+        expect((await repository.listOutbox('account-a'))[0])
+            .toMatchObject({ kind: 'delete', submitted: true, failed: true });
+    });
+
+    it('sends only the collection delete after a local cascade purged live children', async () => {
+        const { repository, engine, rpc } = configure();
+        const entryId = 'entry-1';
+        const columnId = 'column-1';
+        const cellId = cellValueId(entryId, columnId);
+        await repository.create('account-a', [
+            collectionEntity('collection-1'),
+            columnEntity(columnId, 'collection-1'),
+            entryEntity(entryId, 'collection-1'),
+            cellEntity(cellId, 'collection-1', entryId, columnId),
+        ]);
+        await engine.requestSync('account-a');
+        await repository.apply('account-a', {
+            deletes: [{ entityType: 'collection', id: 'collection-1' }],
+        });
+        rpc.requests.length = 0;
+        rpc.patchRequests.length = 0;
+        rpc.deleteRequests.length = 0;
+
+        await engine.requestSync('account-a');
+
+        expect(rpc.requests).toEqual([]);
+        expect(rpc.patchRequests).toEqual([]);
+        expect(rpc.deleteRequests).toHaveLength(1);
+        expect(rpc.deleteRequests[0]).toMatchObject({
+            entityType: 'collection',
+            entityId: 'collection-1',
+        });
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+    });
+
+    it('skips a local tombstoned create and sends its delete instead', async () => {
+        const { databaseName, repository, engine, rpc } = configure();
+        await repository.create('account-a', [collectionEntity('collection-1')]);
+        const [createOperation] = await repository.listOutbox('account-a');
+        await putRaw(databaseName, 'outbox', { ...createOperation, submitted: true });
+
+        await repository.apply('account-a', {
+            deletes: [{ entityType: 'collection', id: 'collection-1' }],
+        });
+        expect((await repository.listOutbox('account-a')).map((operation) => operation.kind).sort())
+            .toEqual(['create', 'delete']);
+
+        rpc.deleteHandler = (request) => ({
+            status: 'dropped',
+            entityType: request.entityType,
+            entityId: request.entityId,
+            serverRevision: null,
+        });
+        await engine.requestSync('account-a');
+
+        expect(rpc.requests).toEqual([]);
+        expect(rpc.deleteRequests).toHaveLength(1);
+        expect(rpc.deleteRequests[0]).toMatchObject({
+            entityType: 'collection',
+            entityId: 'collection-1',
+        });
+        expect(await repository.getRecord('account-a', 'collection', 'collection-1')).toBeNull();
+        expect(await repository.listOutbox('account-a')).toEqual([]);
     });
 });

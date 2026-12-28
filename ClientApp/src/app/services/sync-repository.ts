@@ -2,7 +2,7 @@ import { Inject, Injectable, InjectionToken } from '@angular/core';
 
 import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import type { SyncEntityType, SyncOperationKind } from '../models/sync.model';
-import type { SyncCreateResult } from './sync-rpc';
+import type { SyncCreateResult, SyncPatchResult } from './sync-rpc';
 
 export interface EntityRecord {
     key: string;
@@ -306,7 +306,7 @@ export class SyncRepository {
                         field: patch.field,
                         value: patch.value,
                         version: previous ? previous.version + 1 : 1,
-                        operationId: null,
+                        operationId: crypto.randomUUID(),
                         submitted: false,
                         createFields: null,
                         failed: false,
@@ -340,23 +340,33 @@ export class SyncRepository {
 
                     if (!record) continue;
                     view.put('entities', { ...record, deletedLocally: true });
-                    removeOutboxFor(deletion.entityType, deletion.id,
-                        (operation) => operation.kind === 'create');
-                    view.put('outbox', {
-                        key: operationKey(ownerId, deletion.entityType, deletion.id, 'delete'),
+                    const deleteKey = operationKey(
                         ownerId,
-                        entityType: deletion.entityType,
-                        entityId: deletion.id,
-                        kind: 'delete',
-                        field: null,
-                        value: null,
-                        version: 1,
-                        operationId: crypto.randomUUID(),
-                        submitted: false,
-                        createFields: null,
-                        failed: false,
-                        createdAt: now,
-                    });
+                        deletion.entityType,
+                        deletion.id,
+                        'delete',
+                    );
+                    const existingDelete = view.get('outbox', deleteKey);
+                    removeOutboxFor(deletion.entityType, deletion.id,
+                        (operation) => operation.kind === 'create'
+                            || (existingDelete !== undefined && operation.kind === 'delete'));
+                    if (!existingDelete) {
+                        view.put('outbox', {
+                            key: deleteKey,
+                            ownerId,
+                            entityType: deletion.entityType,
+                            entityId: deletion.id,
+                            kind: 'delete',
+                            field: null,
+                            value: null,
+                            version: 1,
+                            operationId: crypto.randomUUID(),
+                            submitted: false,
+                            createFields: null,
+                            failed: false,
+                            createdAt: now,
+                        });
+                    }
                     for (const child of children) {
                         view.delete('entities', entityKey(ownerId, child.entityType, child.id));
                         removeOutboxFor(child.entityType, child.id);
@@ -484,6 +494,20 @@ export class SyncRepository {
         });
     }
 
+    /** Returns the record whether it is live or tombstoned locally. */
+    async getRecord(ownerId: string, entityType: SyncEntityType, id: string): Promise<EntityRecord | null> {
+        const key = entityKey(ownerId, entityType, id);
+        return this.runTransaction('readonly', [{ store: 'entities', keys: [key] }], (view) => {
+            const record = view.get('entities', key);
+            if (!record
+                || record.ownerId !== ownerId
+                || record.entityType !== entityType) {
+                return null;
+            }
+            return record;
+        });
+    }
+
     async listOutbox(ownerId: string, entityType?: SyncEntityType): Promise<OutboxOperation[]> {
         return this.runTransaction('readonly', [{ store: 'outbox' }], (view) =>
             view.getAll('outbox')
@@ -498,18 +522,36 @@ export class SyncRepository {
     }
 
     /**
-     * Marks a create operation as submitted and clears any prior failure in one
-     * transaction, returning false when the operation no longer exists.
+     * Marks an operation as submitted and clears any prior failure in one transaction,
+     * returning the updated operation, or null when it no longer exists.
      */
-    async markCreateSubmitted(ownerId: string, operationKey: string): Promise<boolean> {
+    async markOperationSubmitted(ownerId: string, operationKey: string): Promise<OutboxOperation | null> {
         return this.runTransaction(
             'readwrite',
             [{ store: 'outbox', keys: [operationKey] }],
             (view) => {
                 const operation = view.get('outbox', operationKey);
-                if (!operation || operation.ownerId !== ownerId) return false;
-                view.put('outbox', { ...operation, submitted: true, failed: false });
-                return true;
+                if (!operation || operation.ownerId !== ownerId) return null;
+                const updated: OutboxOperation = {
+                    ...operation,
+                    submitted: true,
+                    failed: false,
+                };
+                view.put('outbox', updated);
+                return updated;
+            },
+        );
+    }
+
+    /** Removes one outbox operation, leaving the entity and other operations alone. */
+    async retireOperation(ownerId: string, operationKey: string): Promise<void> {
+        await this.runTransaction(
+            'readwrite',
+            [{ store: 'outbox', keys: [operationKey] }],
+            (view) => {
+                const operation = view.get('outbox', operationKey);
+                if (!operation || operation.ownerId !== ownerId) return;
+                view.delete('outbox', operationKey);
             },
         );
     }
@@ -578,6 +620,71 @@ export class SyncRepository {
                 for (const [field, value] of Object.entries(result.fields ?? {})) {
                     if (pendingPatchFields.has(field)) continue;
                     mergedFields[field] = value;
+                }
+                view.put('entities', {
+                    ...entity,
+                    serverRevision: Math.max(
+                        entity.serverRevision ?? 0,
+                        result.serverRevision ?? 0,
+                    ),
+                    fields: mergedFields,
+                });
+            },
+        );
+    }
+
+    /**
+     * Applies the server's answer for a patch in one transaction over the entity and
+     * outbox. The matching patch version is removed; a newer coalesced version stays
+     * queued, and canonical fields merge except those with a remaining pending patch.
+     */
+    async acknowledgePatch(
+        ownerId: string,
+        entityType: SyncEntityType,
+        entityId: string,
+        field: string,
+        version: number,
+        result: SyncPatchResult,
+    ): Promise<void> {
+        const recordKey = entityKey(ownerId, entityType, entityId);
+        const patchKey = operationKey(ownerId, entityType, entityId, 'patch', field);
+        await this.runTransaction(
+            'readwrite',
+            [
+                { store: 'entities', keys: [recordKey] },
+                { store: 'outbox' },
+            ],
+            (view) => {
+                const ownsEntity = (operation: OutboxOperation): boolean =>
+                    operation.ownerId === ownerId
+                    && operation.entityType === entityType
+                    && operation.entityId === entityId;
+
+                const currentPatch = view.get('outbox', patchKey);
+                if (currentPatch
+                    && currentPatch.ownerId === ownerId
+                    && currentPatch.kind === 'patch'
+                    && currentPatch.field === field
+                    && currentPatch.version === version) {
+                    view.delete('outbox', patchKey);
+                }
+
+                const entity = view.get('entities', recordKey);
+                if (!entity || entity.deletedLocally) return;
+
+                const pendingPatchFields = new Set<string>();
+                for (const operation of view.getAll('outbox')) {
+                    if (ownsEntity(operation)
+                        && operation.kind === 'patch'
+                        && operation.field !== null) {
+                        pendingPatchFields.add(operation.field);
+                    }
+                }
+
+                const mergedFields: Record<string, unknown> = { ...entity.fields };
+                for (const [fieldName, value] of Object.entries(result.fields ?? {})) {
+                    if (pendingPatchFields.has(fieldName)) continue;
+                    mergedFields[fieldName] = value;
                 }
                 view.put('entities', {
                     ...entity,
