@@ -55,12 +55,9 @@ export class HomePageComponent {
     protected async loadHome(): Promise<void> {
         const generation = ++this.loadGeneration;
         try {
-            const [collections, bundles] = await Promise.all([
-                this.library.listStandaloneCollections(),
-                this.library.listBundles(),
-            ]);
-            if (generation !== this.loadGeneration) return;
-            this.items.set(mergeHomeItems(collections, bundles));
+            const items = await this.fetchHomeItems(generation);
+            if (!items) return;
+            this.items.set(items);
             this.loadError.set('');
         } catch {
             if (generation !== this.loadGeneration) return;
@@ -73,17 +70,23 @@ export class HomePageComponent {
     private async reloadHomeSilently(): Promise<void> {
         const generation = ++this.loadGeneration;
         try {
-            const [collections, bundles] = await Promise.all([
-                this.library.listStandaloneCollections(),
-                this.library.listBundles(),
-            ]);
-            if (generation !== this.loadGeneration) return;
-            this.items.set(mergeHomeItems(collections, bundles));
+            const items = await this.fetchHomeItems(generation);
+            if (!items) return;
+            this.items.set(items);
             this.loadError.set('');
         } catch {
             if (generation !== this.loadGeneration) return;
             // Keep the visible list and show no error when a silent refresh fails.
         }
+    }
+
+    private async fetchHomeItems(generation: number): Promise<HomeItem[] | null> {
+        const [collections, bundles] = await Promise.all([
+            this.library.listStandaloneCollections(),
+            this.library.listBundles(),
+        ]);
+        if (generation !== this.loadGeneration) return null;
+        return mergeHomeItems(collections, bundles);
     }
 
     protected toggleChoice(): void {

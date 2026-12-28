@@ -1634,4 +1634,20 @@ describe('CollectionPageComponent', () => {
         expect(library.getCollectionSyncState).toHaveBeenCalledWith('collection-1');
         expect(host.querySelector('.unsynced-marker')).toBeNull();
     });
+
+    it('recovers a collection that appears on a later refresh instead of staying not-found', async () => {
+        library.getCollection
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(collectionDetails());
+        library.listEntries.mockResolvedValue([]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        expect(host.querySelector('app-not-found-page')).not.toBeNull();
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-not-found-page')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
+    });
 });

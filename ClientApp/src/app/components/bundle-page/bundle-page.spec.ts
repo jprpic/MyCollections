@@ -694,4 +694,19 @@ describe('BundlePageComponent', () => {
         expect(tabLabels(host)).toEqual(['Vinyls', 'Wishlist', 'Favourites']);
         expect(host.querySelector('.bundle-error')).toBeNull();
     });
+
+    it('closes Bundle settings and shows not-found when the bundle disappears on refresh', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+        host.querySelector<HTMLButtonElement>('.bundle-settings-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+
+        library.getBundle.mockResolvedValue(null);
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-bundle-settings')).toBeNull();
+        expect(host.querySelector('app-not-found-page')).not.toBeNull();
+    });
 });

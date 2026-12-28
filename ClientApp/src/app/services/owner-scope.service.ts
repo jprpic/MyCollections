@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, Signal, effect, inject, signal, untracked } from '@angular/core';
 
 import { GUEST_OWNER_ID, SyncState } from '../models/sync.model';
-import { summarizeSyncState } from '../utils/sync-feedback.utils';
+import { isConfirmedOffline, summarizeSyncState } from '../utils/sync-feedback.utils';
 import { AuthService } from './auth.service';
 import { SyncEngine } from './sync-engine';
 import { SyncRepository } from './sync-repository';
@@ -12,10 +12,6 @@ export const SESSION_RESTORE_TIMEOUT_MS = 5_000;
 export const REFRESH_TIMEOUT_MS = 10_000;
 
 export type RefreshOutcome = 'guest' | 'refreshed' | 'failed' | 'timed-out';
-
-interface InFlightRefresh {
-    promise: Promise<RefreshOutcome>;
-}
 
 /**
  * Owns the active owner scope. A guest starts in the guest scope; once auth settles
@@ -40,9 +36,7 @@ export class OwnerScopeService {
     readonly syncVersion: Signal<number> = this.syncEngine.syncVersion;
     private readonly syncStateSignal = signal<SyncState>('synced');
     readonly syncState: Signal<SyncState> = this.syncStateSignal.asReadonly();
-    private readonly offlineSignal = signal<boolean>(
-        typeof navigator !== 'undefined' && navigator.onLine === false,
-    );
+    private readonly offlineSignal = signal<boolean>(isConfirmedOffline());
     readonly offline: Signal<boolean> = this.offlineSignal.asReadonly();
 
     private initialSettled = false;
@@ -51,8 +45,8 @@ export class OwnerScopeService {
     private restoreTimer: ReturnType<typeof setTimeout> | null = null;
     private transitionChain: Promise<void> = Promise.resolve();
     private readonly pendingTransitions = new Map<string, Promise<void>>();
-    private inFlightRefresh: InFlightRefresh | null = null;
-    private syncStateRead = 0;
+    private inFlightRefresh: Promise<RefreshOutcome> | null = null;
+    private syncStateReadGeneration = 0;
 
     constructor() {
         this.initialResolved = new Promise<void>((resolve) => {
@@ -119,13 +113,12 @@ export class OwnerScopeService {
      * rejects; a guest resolves 'guest' without touching the engine.
      */
     refreshData(): Promise<RefreshOutcome> {
-        if (this.inFlightRefresh) return this.inFlightRefresh.promise;
+        if (this.inFlightRefresh) return this.inFlightRefresh;
         const pass = this.runRefreshPass();
         const bounded = this.boundRefresh(pass);
-        const inFlight: InFlightRefresh = { promise: bounded };
-        this.inFlightRefresh = inFlight;
+        this.inFlightRefresh = bounded;
         void bounded.then(() => {
-            if (this.inFlightRefresh === inFlight) this.inFlightRefresh = null;
+            if (this.inFlightRefresh === bounded) this.inFlightRefresh = null;
         });
         return bounded;
     }
@@ -207,14 +200,14 @@ export class OwnerScopeService {
     }
 
     private async readSyncState(ownerId: string): Promise<void> {
-        const generation = ++this.syncStateRead;
+        const generation = ++this.syncStateReadGeneration;
         if (ownerId === GUEST_OWNER_ID) {
             if (this.ownerId() === GUEST_OWNER_ID) this.syncStateSignal.set('synced');
             return;
         }
         try {
             const operations = await this.repository.listOutbox(ownerId);
-            if (generation !== this.syncStateRead) return;
+            if (generation !== this.syncStateReadGeneration) return;
             if (this.ownerId() !== ownerId) return;
             this.syncStateSignal.set(summarizeSyncState(operations));
         } catch {

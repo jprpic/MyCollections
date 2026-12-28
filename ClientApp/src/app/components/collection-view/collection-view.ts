@@ -47,6 +47,12 @@ interface CardLine {
     value: string;
 }
 
+interface CollectionRead {
+    details: CollectionDetails | null;
+    entries: EntryRow[];
+    status: SyncState;
+}
+
 @Component({
     selector: 'app-collection-view',
     standalone: true,
@@ -103,6 +109,7 @@ export class CollectionViewComponent {
         && this.filterChips().length > 0,
     );
     private loadGeneration = 0;
+    private syncStatusGeneration = 0;
     private currentCollectionId = '';
 
     constructor() {
@@ -111,7 +118,7 @@ export class CollectionViewComponent {
             const collectionId = this.collectionId();
             untracked(() => {
                 this.viewState.set(defaultViewState());
-                this.syncState.set('synced');
+                this.applySyncState('synced');
                 this.retryingSync.set(false);
                 this.closeRowFormImmediately();
                 this.definitionOpen.set(false);
@@ -172,24 +179,20 @@ export class CollectionViewComponent {
         if (!collectionId) return;
         const generation = ++this.loadGeneration;
         try {
-            const [details, entries, status] = await Promise.all([
-                this.library.getCollection(collectionId),
-                this.library.listEntries(collectionId),
-                this.library.getCollectionSyncState(collectionId),
-            ]);
-            if (generation !== this.loadGeneration) return;
+            const read = await this.readCollection(collectionId, generation);
+            if (!read) return;
             if (collectionId !== this.currentCollectionId) return;
-            if (!details) {
+            if (!read.details) {
                 this.definitionOpen.set(false);
                 this.details.set(null);
                 this.entries.set([]);
                 this.notFound.set(true);
                 return;
             }
-            this.details.set(details);
-            this.entries.set(entries);
-            this.syncState.set(status);
-            this.viewState.set(reconcileViewState(details.columns, this.viewState()));
+            this.details.set(read.details);
+            this.entries.set(read.entries);
+            this.applySyncState(read.status);
+            this.viewState.set(reconcileViewState(read.details.columns, this.viewState()));
         } catch {
             // Keep the details and entries already visible when a reload fails.
         }
@@ -327,6 +330,24 @@ export class CollectionViewComponent {
         this.formError.set('');
     }
 
+    private applySyncState(status: SyncState): void {
+        this.syncStatusGeneration++;
+        this.syncState.set(status);
+    }
+
+    private async readCollection(
+        collectionId: string,
+        generation: number,
+    ): Promise<CollectionRead | null> {
+        const [details, entries, status] = await Promise.all([
+            this.library.getCollection(collectionId),
+            this.library.listEntries(collectionId),
+            this.library.getCollectionSyncState(collectionId),
+        ]);
+        if (generation !== this.loadGeneration) return null;
+        return { details, entries, status };
+    }
+
     private async refreshEntries(): Promise<void> {
         const collectionId = this.currentCollectionId;
         if (!collectionId) return;
@@ -339,7 +360,7 @@ export class CollectionViewComponent {
             if (generation !== this.loadGeneration) return;
             if (collectionId !== this.currentCollectionId) return;
             this.entries.set(entries);
-            this.syncState.set(status);
+            this.applySyncState(status);
         } catch {
             // Keep the entries already visible when a reload fails.
         }
@@ -348,10 +369,12 @@ export class CollectionViewComponent {
     private async refreshSyncState(): Promise<void> {
         const collectionId = this.currentCollectionId;
         if (!collectionId) return;
-        const generation = this.loadGeneration;
+        const statusGeneration = ++this.syncStatusGeneration;
+        const loadGeneration = this.loadGeneration;
         try {
             const status = await this.library.getCollectionSyncState(collectionId);
-            if (generation !== this.loadGeneration) return;
+            if (statusGeneration !== this.syncStatusGeneration) return;
+            if (loadGeneration !== this.loadGeneration) return;
             if (collectionId !== this.currentCollectionId) return;
             this.syncState.set(status);
         } catch {
@@ -362,21 +385,21 @@ export class CollectionViewComponent {
     private async reloadInPlace(): Promise<void> {
         const collectionId = this.currentCollectionId;
         if (!collectionId) {
-            if (this.loadError() && this.collectionId()) {
-                await this.load(this.collectionId());
+            const requested = this.collectionId();
+            if (!requested) return;
+            if (this.loadError()) {
+                await this.load(requested);
+            } else if (this.notFound()) {
+                await this.recoverMissingCollection(requested);
             }
             return;
         }
         const generation = ++this.loadGeneration;
         try {
-            const [details, entries, status] = await Promise.all([
-                this.library.getCollection(collectionId),
-                this.library.listEntries(collectionId),
-                this.library.getCollectionSyncState(collectionId),
-            ]);
-            if (generation !== this.loadGeneration) return;
+            const read = await this.readCollection(collectionId, generation);
+            if (!read) return;
             if (collectionId !== this.currentCollectionId) return;
-            if (!details) {
+            if (!read.details) {
                 this.currentCollectionId = '';
                 this.details.set(null);
                 this.entries.set([]);
@@ -385,13 +408,31 @@ export class CollectionViewComponent {
                 this.notFound.set(true);
                 return;
             }
-            this.details.set(details);
-            this.entries.set(entries);
-            this.syncState.set(status);
-            this.viewState.set(reconcileViewState(details.columns, this.viewState()));
-            this.reconcileRowForm(entries);
+            this.details.set(read.details);
+            this.entries.set(read.entries);
+            this.applySyncState(read.status);
+            this.viewState.set(reconcileViewState(read.details.columns, this.viewState()));
+            this.reconcileRowForm(read.entries);
         } catch {
             // Keep visible details, entries, and status when a silent re-read fails.
+        }
+    }
+
+    private async recoverMissingCollection(collectionId: string): Promise<void> {
+        const generation = ++this.loadGeneration;
+        try {
+            const read = await this.readCollection(collectionId, generation);
+            if (!read) return;
+            if (collectionId !== this.collectionId()) return;
+            if (!read.details) return;
+            this.currentCollectionId = collectionId;
+            this.notFound.set(false);
+            this.details.set(read.details);
+            this.entries.set(read.entries);
+            this.applySyncState(read.status);
+            this.viewState.set(reconcileViewState(read.details.columns, this.viewState()));
+        } catch {
+            // Stay on the not-found page when the silent re-read fails.
         }
     }
 
@@ -409,13 +450,9 @@ export class CollectionViewComponent {
         this.notFound.set(false);
         this.loadError.set('');
         try {
-            const [details, entries, status] = await Promise.all([
-                this.library.getCollection(collectionId),
-                this.library.listEntries(collectionId),
-                this.library.getCollectionSyncState(collectionId),
-            ]);
-            if (generation !== this.loadGeneration) return;
-            if (!details) {
+            const read = await this.readCollection(collectionId, generation);
+            if (!read) return;
+            if (!read.details) {
                 this.currentCollectionId = '';
                 this.details.set(null);
                 this.entries.set([]);
@@ -423,10 +460,10 @@ export class CollectionViewComponent {
                 return;
             }
             this.currentCollectionId = collectionId;
-            this.details.set(details);
-            this.entries.set(entries);
-            this.syncState.set(status);
-            this.loaded.emit(details.collection);
+            this.details.set(read.details);
+            this.entries.set(read.entries);
+            this.applySyncState(read.status);
+            this.loaded.emit(read.details.collection);
         } catch {
             if (generation !== this.loadGeneration) return;
             this.currentCollectionId = '';

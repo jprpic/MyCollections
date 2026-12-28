@@ -142,8 +142,10 @@ export class BundlePageComponent {
             if (bundleId !== this.currentBundleId) return;
             if (!details) {
                 this.notFound.set(true);
+                this.currentBundleId = '';
                 this.details.set(null);
                 this.activeId.set(null);
+                this.settingsOpen.set(false);
                 return;
             }
             this.details.set(details);

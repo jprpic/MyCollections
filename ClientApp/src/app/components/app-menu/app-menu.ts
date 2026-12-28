@@ -9,6 +9,9 @@ import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gat
 import { describeMenuSyncState } from '../../utils/sync-feedback.utils';
 import { LocalSignInComponent } from '../local-sign-in/local-sign-in.entry';
 
+const REFRESH_FAILED_MESSAGE = 'Could not refresh data. Check your connection and try again.';
+const REFRESH_TIMED_OUT_MESSAGE = 'Refreshing took too long. Your saved data is still shown.';
+
 @Component({
     selector: 'app-app-menu',
     standalone: true,
@@ -60,7 +63,7 @@ export class AppMenuComponent {
         try {
             outcome = await this.gate.ensureSignedIn('Refresh data');
         } catch {
-            this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+            this.errorMessage.set(REFRESH_FAILED_MESSAGE);
             return;
         }
         if (outcome !== 'signed-in') return;
@@ -69,12 +72,12 @@ export class AppMenuComponent {
         try {
             const result = await this.ownerScope.refreshData();
             if (result === 'failed') {
-                this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+                this.errorMessage.set(REFRESH_FAILED_MESSAGE);
             } else if (result === 'timed-out') {
-                this.errorMessage.set('Refreshing took too long. Your saved data is still shown.');
+                this.errorMessage.set(REFRESH_TIMED_OUT_MESSAGE);
             }
         } catch {
-            this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+            this.errorMessage.set(REFRESH_FAILED_MESSAGE);
         } finally {
             this.refreshing.set(false);
         }
