@@ -78,6 +78,15 @@ export class CollectionViewComponent {
     protected readonly filterChips = computed(() =>
         activeFilterChips(this.columns(), this.viewState()),
     );
+    protected readonly exportQueryParams = computed(() => {
+        const sort = this.viewState().sort;
+        const params: Record<string, string> = {};
+        if (sort) {
+            params['sort'] = sort.columnId;
+            params['dir'] = sort.direction;
+        }
+        return params;
+    });
     protected readonly filteredEmpty = computed(() =>
         this.entries().length > 0
         && this.visibleEntries().length === 0

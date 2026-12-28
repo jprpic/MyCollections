@@ -21,6 +21,7 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
+import { PrintViewComponent } from '../print-view/print-view';
 import { BundlePageComponent } from './bundle-page';
 
 @Component({
@@ -214,6 +215,16 @@ describe('BundlePageComponent', () => {
             providers: [
                 provideRouter([
                     { path: '', component: TestHomeRouteComponent },
+                    {
+                        path: 'collections/:collectionId/print',
+                        component: PrintViewComponent,
+                        data: { printTarget: 'collection' },
+                    },
+                    {
+                        path: 'bundles/:bundleId/print',
+                        component: PrintViewComponent,
+                        data: { printTarget: 'bundle' },
+                    },
                     {
                         path: 'bundles/:bundleId/collections/:collectionId',
                         component: BundlePageComponent,
@@ -541,5 +552,36 @@ describe('BundlePageComponent', () => {
         expect(library.deleteBundle).toHaveBeenCalledWith('bundle-1');
         expect(router.url).toBe('/');
         expect(host.querySelector('.test-home-route')).not.toBeNull();
+    });
+
+    it('offers an Export link to the bundle print view with no query params', async () => {
+        const { host } = await renderAt('/bundles/bundle-1');
+
+        expect(
+            host.querySelector<HTMLAnchorElement>('.bundle-export-button')!.getAttribute('href'),
+        ).toBe('/bundles/bundle-1/print');
+    });
+
+    it('offers the active collection its own Export link with the tab sort params', async () => {
+        isWide.set(true);
+        entriesById.set('collection-1', [
+            entryRow('collection-1', 'entry-1', 'Beta'),
+            entryRow('collection-1', 'entry-2', 'Alpha'),
+        ]);
+        const { fixture, host } = await renderAt('/bundles/bundle-1/collections/collection-2');
+        const collectionExportHref = () => host.querySelector<HTMLAnchorElement>(
+            '.collection-export-button',
+        )!.getAttribute('href');
+
+        expect(collectionExportHref()).toBe('/collections/collection-2/print');
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+
+        expect(collectionExportHref())
+            .toBe('/collections/collection-2/print?sort=column-name-collection-2&dir=desc');
+        expect(
+            host.querySelector<HTMLAnchorElement>('.bundle-export-button')!.getAttribute('href'),
+        ).toBe('/bundles/bundle-1/print');
     });
 });

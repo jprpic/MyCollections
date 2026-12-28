@@ -1,0 +1,58 @@
+@if (notFound()) {
+    <app-not-found-page></app-not-found-page>
+} @else {
+    <div class="print-toolbar">
+        <a class="print-back" [routerLink]="backRoute()"><span aria-hidden="true">&larr;</span> Back</a>
+        @if (progress(); as p) {
+            <p class="print-progress" role="status">
+                {{
+                    p.total > 0
+                        ? 'Preparing export… ' + p.rendered + ' of ' + p.total + ' rows'
+                        : 'Preparing export…'
+                }}
+            </p>
+        }
+    </div>
+
+    @if (loadError(); as message) {
+        <p class="print-error" role="alert">{{ message }}</p>
+    } @else if (document(); as doc) {
+        <article class="print-document">
+            <header class="print-heading">
+                <h1 class="print-title">{{ doc.title }}</h1>
+                @if (doc.description) {
+                    <p class="print-description">{{ doc.description }}</p>
+                }
+            </header>
+
+            @for (section of sections(); track section.collection.id) {
+                <section class="print-section">
+                    @if (doc.kind === 'bundle') {
+                        <h2 class="print-section-title">{{ section.collection.name }}</h2>
+                        @if (section.collection.description) {
+                            <p class="print-section-description">{{ section.collection.description }}</p>
+                        }
+                    }
+                    <table class="print-table">
+                        <thead>
+                            <tr>
+                                @for (column of section.columns; track column.id) {
+                                    <th scope="col">{{ column.label }}</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @for (row of section.rows; track row.entry.id) {
+                                <tr class="print-row">
+                                    @for (column of section.columns; track column.id) {
+                                        <td>{{ cellText(column, row) }}</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </section>
+            }
+        </article>
+    }
+}

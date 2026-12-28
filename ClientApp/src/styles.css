@@ -74,3 +74,10 @@ select:focus-visible {
     outline: 3px solid var(--focus-ring);
     outline-offset: 3px;
 }
+
+@media print {
+    html,
+    body {
+        background: #fff;
+    }
+}

@@ -49,7 +49,7 @@ The view a collection opens with: the first column by column order, ascending, w
 _Avoid_: Saved view, persisted sort
 
 **Print view**:
-The print layout that renders a collection or a bundle for the browser's print dialog. Export always includes every entry regardless of the active filters.
+The print layout that renders a collection or a bundle for the browser's print dialog. Export always includes every entry regardless of the active filters. A collection prints under its current or default sort; a bundle prints one section per collection in tab order, each under its default sort.
 _Avoid_: PDF report, export file
 
 ## Ownership and Sharing

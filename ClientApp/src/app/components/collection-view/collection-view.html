@@ -19,6 +19,11 @@
                 <button type="button" class="edit-table-button" (click)="openDefinition()">
                     Edit table
                 </button>
+                <a
+                    class="collection-export-button"
+                    [routerLink]="['/collections', view.collection.id, 'print']"
+                    [queryParams]="exportQueryParams()"
+                >Export</a>
                 <button type="button" class="add-entry-button" (click)="openAddEntry()">
                     Add entry
                 </button>

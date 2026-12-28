@@ -2,7 +2,7 @@ import '@angular/compiler';
 import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterOutlet } from '@angular/router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     Bundle,
@@ -18,6 +18,7 @@ import {
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { BundlePageComponent } from '../bundle-page/bundle-page';
+import { PrintViewComponent } from '../print-view/print-view';
 import { CollectionPageComponent } from './collection-page';
 
 @Component({
@@ -137,7 +138,17 @@ describe('CollectionPageComponent', () => {
             providers: [
                 provideRouter([
                     { path: '', component: TestHomeRouteComponent },
+                    {
+                        path: 'collections/:collectionId/print',
+                        component: PrintViewComponent,
+                        data: { printTarget: 'collection' },
+                    },
                     { path: 'collections/:collectionId', component: CollectionPageComponent },
+                    {
+                        path: 'bundles/:bundleId/print',
+                        component: PrintViewComponent,
+                        data: { printTarget: 'bundle' },
+                    },
                     {
                         path: 'bundles/:bundleId/collections/:collectionId',
                         component: BundlePageComponent,
@@ -152,6 +163,11 @@ describe('CollectionPageComponent', () => {
                 { provide: LayoutService, useValue: { isWide } },
             ],
         }).compileComponents();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     async function settle(fixture: ComponentFixture<TestHostComponent>): Promise<void> {
@@ -1214,5 +1230,120 @@ describe('CollectionPageComponent', () => {
         expect(host.querySelector('.bundle-tabs')).toBeNull();
         expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
         expect(host.querySelector('.back-link')).not.toBeNull();
+    });
+
+    it('offers an Export link with the current sort as query params and no filter data', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
+            entryRow('entry-2', { 'column-1': 'Alpha', 'column-2': 'Amy' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        const exportHref = () =>
+            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href');
+
+        expect(exportHref()).toBe('/collections/collection-1/print');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(exportHref()).toBe('/collections/collection-1/print?sort=column-2&dir=asc');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(exportHref()).toBe('/collections/collection-1/print?sort=column-2&dir=desc');
+
+        typeInto(fixture, filterInput(host, 'Name'), 'Al');
+        fixture.detectChanges();
+        const filteredHref = exportHref()!;
+        expect(filteredHref).toBe('/collections/collection-1/print?sort=column-2&dir=desc');
+        expect(filteredHref).not.toContain('filter');
+    });
+
+    it('opens the print view from Export with filters dropped and the sorted full list', async () => {
+        isWide.set(true);
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+            frames.push(callback);
+            return frames.length;
+        });
+        const printSpy = vi.fn();
+        vi.stubGlobal('print', printSpy);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
+            entryRow('entry-2', { 'column-1': 'Alpha', 'column-2': 'Amy' }),
+            entryRow('entry-3', { 'column-1': 'Gamma', 'column-2': 'Bob' }),
+        ]);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'Al');
+        fixture.detectChanges();
+        expect(visibleRowNames(host)).toEqual(['Alpha']);
+
+        host.querySelector<HTMLAnchorElement>('.collection-export-button')!.click();
+        await settle(fixture);
+
+        expect(router.url).toContain('/collections/collection-1/print');
+        expect(router.url).toContain('sort=column-2');
+        expect(router.url).toContain('dir=asc');
+        expect(host.querySelector('.print-title')?.textContent).toContain('Vinyls');
+        const rows = Array.from(host.querySelectorAll('.print-table tbody tr.print-row'));
+        expect(rows).toHaveLength(3);
+        expect(rows.map((row) => row.querySelector('td')?.textContent?.trim()))
+            .toEqual(['Alpha', 'Gamma', 'Beta']);
+        expect(printSpy).not.toHaveBeenCalled();
+
+        while (frames.length > 0) {
+            const callbacks = frames.splice(0);
+            for (const callback of callbacks) callback(0);
+            await settle(fixture);
+        }
+        expect(printSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops the sort query params from Export after deleting the sorted column', async () => {
+        isWide.set(true);
+        const initialDetails = collectionDetails();
+        const updatedDetails: CollectionDetails = {
+            collection: initialDetails.collection,
+            columns: [initialDetails.columns[0]],
+        };
+        library.getCollection
+            .mockResolvedValueOnce(initialDetails)
+            .mockResolvedValueOnce(updatedDetails);
+        library.listEntries.mockResolvedValue([]);
+        library.deleteColumn.mockResolvedValue({ status: 'deleted' });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
+        expect(
+            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href'),
+        ).toBe('/collections/collection-1/print?sort=column-2&dir=asc');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        const rows = Array.from(
+            host.querySelectorAll('app-collection-definition-modal .column-row'),
+        );
+        const artistRow = rows.find((row) =>
+            row.querySelector('.column-open-button')?.textContent?.trim() === 'Artist',
+        )!;
+        artistRow.querySelector<HTMLButtonElement>('.column-delete-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>(
+            'app-collection-definition-modal .confirm-delete-column-button',
+        )!.click();
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.deleteColumn).toHaveBeenCalledWith('column-2');
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(
+            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href'),
+        ).toBe('/collections/collection-1/print');
     });
 });

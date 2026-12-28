@@ -129,18 +129,20 @@ Design: [Bundles and tabs](./bundles-and-tabs-implementation-design.md)
 
 ## Print view: collection and bundle export
 
+Design: [Print view: collection and bundle export](./print-view-collection-and-bundle-export-implementation-design.md)
+
 **Why:** A printable list is the point of a collection app for someone who doesn't use the app, and it must still work for a list of 10k entries.
 
 **What to build:** An export action on the owner's collection view and bundle view opens a dedicated print view that renders the print layout in chunks with visible progress, then calls the browser's print dialog once every row is in the document, with a Back action. Print CSS hides the app chrome. Export always includes every entry regardless of active filters and applies the active (or default) sort to the full data. A collection's print layout heads with its name and description and a table legible at up to ten columns. A bundle's print layout heads with the bundle name and renders one section per collection in tab order with a forced page break between sections, including every collection in the bundle whatever its visibility. There is no PDF library, no server-side generation, no downloaded file, and no custom page numbers or running headers/footers.
 
 **Blocked by:** Sort and filter collections; Bundles and tabs
 
-- [ ] Export opens the print view, renders rows in chunks with visible progress, and calls the print dialog only after all rows are in the document.
-- [ ] Print CSS hides the app chrome and the printed collection keeps its table readable at up to ten columns.
-- [ ] Export includes every entry regardless of filters while applying the current or default sort.
-- [ ] A collection's print layout shows its name and description; a bundle's print layout shows the bundle name and one page-broken section per collection in tab order, all collections included regardless of visibility.
-- [ ] The print view offers a Back action; no PDF library, generated file, or custom page numbers/headers exist.
-- [ ] Rendered print-view tests cover chunked rendering before printing, filter-independent full data, section ordering and page breaks, and the Back action.
+- [x] Export opens the print view, renders rows in chunks with visible progress, and calls the print dialog only after all rows are in the document.
+- [x] Print CSS hides the app chrome and the printed collection keeps its table readable at up to ten columns.
+- [x] Export includes every entry regardless of filters while applying the current or default sort.
+- [x] A collection's print layout shows its name and description; a bundle's print layout shows the bundle name and one page-broken section per collection in tab order, all collections included regardless of visibility.
+- [x] The print view offers a Back action; no PDF library, generated file, or custom page numbers/headers exist.
+- [x] Rendered print-view tests cover chunked rendering before printing, filter-independent full data, section ordering and page breaks, and the Back action.
 
 ## Sign-in, owner scopes, and the guest claim
 
