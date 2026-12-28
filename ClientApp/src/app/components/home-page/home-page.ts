@@ -42,6 +42,14 @@ export class HomePageComponent {
                 void this.loadHome();
             });
         });
+
+        effect(() => {
+            const version = this.ownerScope.refreshVersion();
+            if (version === 0) return;
+            untracked(() => {
+                void this.reloadHomeSilently();
+            });
+        });
     }
 
     protected async loadHome(): Promise<void> {
@@ -59,6 +67,22 @@ export class HomePageComponent {
             this.loadError.set('Could not load your collections.');
         } finally {
             if (generation === this.loadGeneration) this.loaded.set(true);
+        }
+    }
+
+    private async reloadHomeSilently(): Promise<void> {
+        const generation = ++this.loadGeneration;
+        try {
+            const [collections, bundles] = await Promise.all([
+                this.library.listStandaloneCollections(),
+                this.library.listBundles(),
+            ]);
+            if (generation !== this.loadGeneration) return;
+            this.items.set(mergeHomeItems(collections, bundles));
+            this.loadError.set('');
+        } catch {
+            if (generation !== this.loadGeneration) return;
+            // Keep the visible list and show no error when a silent refresh fails.
         }
     }
 

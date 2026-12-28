@@ -57,6 +57,14 @@ export class BundlePageComponent {
                 void this.loadBundle(bundleId, requested);
             });
         });
+
+        effect(() => {
+            const version = this.ownerScope.refreshVersion();
+            if (version === 0) return;
+            untracked(() => {
+                void this.reloadDetails();
+            });
+        });
     }
 
     protected tabRoute(bundleId: string, memberId: string, first: boolean): string[] {
@@ -127,8 +135,10 @@ export class BundlePageComponent {
     private async reloadDetails(): Promise<void> {
         const bundleId = this.currentBundleId;
         if (!bundleId) return;
+        const generation = ++this.loadGeneration;
         try {
             const details = await this.library.getBundle(bundleId);
+            if (generation !== this.loadGeneration) return;
             if (bundleId !== this.currentBundleId) return;
             if (!details) {
                 this.notFound.set(true);
@@ -148,6 +158,7 @@ export class BundlePageComponent {
                 await this.router.navigate(['/bundles', bundleId], { replaceUrl: true });
             }
         } catch {
+            if (generation !== this.loadGeneration) return;
             // Keep the bundle already visible when a reload fails.
         }
     }

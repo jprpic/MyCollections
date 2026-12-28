@@ -14,6 +14,17 @@
                 @if (view.collection.description) {
                     <p class="collection-description">{{ view.collection.description }}</p>
                 }
+                @if (unsyncedMarker().unsynced) {
+                    <div class="unsynced-marker" role="status">
+                        <span class="unsynced-message">{{ unsyncedMarker().message }}</span>
+                        <button
+                            type="button"
+                            class="unsynced-retry"
+                            [disabled]="retryingSync()"
+                            (click)="retrySync()"
+                        >{{ retryingSync() ? 'Retrying…' : 'Retry' }}</button>
+                    </div>
+                }
             </div>
             <div class="collection-actions">
                 <button type="button" class="edit-table-button" (click)="openDefinition()">

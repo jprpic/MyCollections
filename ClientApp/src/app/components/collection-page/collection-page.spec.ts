@@ -17,7 +17,8 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
-import { OwnerScopeService } from '../../services/owner-scope.service';
+import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { SyncState } from '../../models/sync.model';
 import { BundlePageComponent } from '../bundle-page/bundle-page';
 import { PrintViewComponent } from '../print-view/print-view';
 import { CollectionPageComponent } from './collection-page';
@@ -106,9 +107,14 @@ describe('CollectionPageComponent', () => {
         createBundle: ReturnType<typeof vi.fn>;
         listStandaloneCollections: ReturnType<typeof vi.fn>;
         addCollectionToBundle: ReturnType<typeof vi.fn>;
+        getCollectionSyncState: ReturnType<typeof vi.fn<(collectionId: string) => Promise<SyncState>>>;
     };
     let isWide: WritableSignal<boolean>;
     let ownerId: WritableSignal<string>;
+    let refreshVersion: WritableSignal<number>;
+    let syncVersion: WritableSignal<number>;
+    let offline: WritableSignal<boolean>;
+    let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -133,9 +139,14 @@ describe('CollectionPageComponent', () => {
             createBundle: vi.fn(async () => ({ status: 'invalid-name' })),
             listStandaloneCollections: vi.fn(async () => []),
             addCollectionToBundle: vi.fn(async () => ({ status: 'bundle-not-found' })),
+            getCollectionSyncState: vi.fn(async () => 'synced' as SyncState),
         };
         isWide = signal(false);
         ownerId = signal('guest');
+        refreshVersion = signal(0);
+        syncVersion = signal(0);
+        offline = signal(false);
+        refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
@@ -164,7 +175,16 @@ describe('CollectionPageComponent', () => {
                 ]),
                 { provide: LibraryService, useValue: library },
                 { provide: LayoutService, useValue: { isWide } },
-                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
+                {
+                    provide: OwnerScopeService,
+                    useValue: {
+                        activeOwnerId: ownerId.asReadonly(),
+                        refreshVersion: refreshVersion.asReadonly(),
+                        syncVersion: syncVersion.asReadonly(),
+                        offline: offline.asReadonly(),
+                        refreshData,
+                    },
+                },
             ],
         }).compileComponents();
     });
@@ -1401,5 +1421,217 @@ describe('CollectionPageComponent', () => {
         expect(
             host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href'),
         ).toBe('/collections/collection-1/print');
+    });
+
+    it('updates entries and details in place when a refresh settles without a loading flash', async () => {
+        isWide.set(true);
+        library.getCollection
+            .mockResolvedValueOnce(collectionDetails())
+            .mockResolvedValueOnce(collectionDetails('collection-1', 'Vinyls updated'));
+        library.listEntries
+            .mockResolvedValueOnce([entryRow('entry-1', { 'column-1': 'Alpha' })])
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Alpha' }),
+                entryRow('entry-2', { 'column-1': 'Beta' }),
+            ]);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+        expect(library.getCollectionSyncState).toHaveBeenCalledWith('collection-1');
+        expect(visibleRowNames(host)).toEqual(['Alpha']);
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        expect(host.querySelector('.collection-error')).toBeNull();
+        expect(host.querySelector('.collection-name')?.textContent?.trim()).toBe('Vinyls');
+        expect(visibleRowNames(host)).toEqual(['Alpha']);
+
+        await settle(fixture);
+        expect(host.querySelector('.collection-name')?.textContent?.trim()).toBe('Vinyls updated');
+        expect(visibleRowNames(host)).toEqual(['Alpha', 'Beta']);
+        expect(router.url).toBe('/collections/collection-1');
+    });
+
+    it('keeps active sort and filters across a refresh', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Beta' }),
+                entryRow('entry-2', { 'column-1': 'Alpha' }),
+            ])
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Beta' }),
+                entryRow('entry-2', { 'column-1': 'Alpha' }),
+                entryRow('entry-3', { 'column-1': 'Bravo' }),
+            ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        headerSortButton(host, 'Name').click();
+        fixture.detectChanges();
+        typeInto(fixture, filterInput(host, 'Name'), 'b');
+        expect(visibleRowNames(host)).toEqual(['Beta']);
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(visibleRowNames(host)).toEqual(['Bravo', 'Beta']);
+        expect(filterInput(host, 'Name').value).toBe('b');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
+    });
+
+    it('keeps an open row form and its draft across a refresh', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries
+            .mockResolvedValueOnce([entryRow('entry-1', { 'column-1': 'Alpha' })])
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Alpha' }),
+                entryRow('entry-2', { 'column-1': 'Remote' }),
+            ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-1')!, 'Draft value');
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-1')!.value).toBe('Draft value');
+        expect(visibleRowNames(host)).toEqual(['Alpha', 'Remote']);
+    });
+
+    it('keeps an edit form draft while its entry still exists and closes it when the entry is deleted remotely', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Alpha' }),
+                entryRow('entry-2', { 'column-1': 'Beta' }),
+            ])
+            .mockResolvedValueOnce([
+                entryRow('entry-1', { 'column-1': 'Alpha remotely' }),
+                entryRow('entry-2', { 'column-1': 'Beta' }),
+            ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLElement>('.entry-row')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#row-form-field-column-2')!, 'Draft artist');
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#row-form-field-column-2')!.value).toBe('Draft artist');
+
+        library.listEntries.mockResolvedValueOnce([
+            entryRow('entry-2', { 'column-1': 'Beta' }),
+        ]);
+        refreshVersion.set(2);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(visibleRowNames(host)).toEqual(['Beta']);
+    });
+
+    it('shows the not-found page and closes open forms when the collection disappears on refresh', async () => {
+        library.getCollection
+            .mockResolvedValueOnce(collectionDetails())
+            .mockResolvedValueOnce(null);
+        library.listEntries.mockResolvedValue([entryRow('entry-1', { 'column-1': 'Alpha' })]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(host.querySelector('app-not-found-page')).not.toBeNull();
+        expect(host.querySelector('.collection-name')).toBeNull();
+    });
+
+    it('keeps visible content without an error banner when a silent re-read fails', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValueOnce(collectionDetails());
+        library.listEntries.mockResolvedValueOnce([
+            entryRow('entry-1', { 'column-1': 'Alpha' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        library.getCollection.mockRejectedValue(new Error('read failed'));
+        library.listEntries.mockRejectedValue(new Error('read failed'));
+        library.getCollectionSyncState.mockRejectedValue(new Error('status failed'));
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
+        expect(visibleRowNames(host)).toEqual(['Alpha']);
+        expect(host.querySelector('.collection-error')).toBeNull();
+    });
+
+    it('shows the unsynced marker only on failure or pending while offline', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.getCollectionSyncState.mockResolvedValue('synced');
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        expect(host.querySelector('.unsynced-marker')).toBeNull();
+
+        library.getCollectionSyncState.mockResolvedValue('pending');
+        syncVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+        expect(host.querySelector('.unsynced-marker')).toBeNull();
+
+        offline.set(true);
+        fixture.detectChanges();
+        const marker = host.querySelector('.unsynced-marker');
+        expect(marker?.getAttribute('role')).toBe('status');
+        expect(marker?.textContent).toContain('Offline. Changes are saved on this device.');
+        expect(host.querySelector('.unsynced-retry')?.textContent).toContain('Retry');
+
+        offline.set(false);
+        library.getCollectionSyncState.mockResolvedValue('failed');
+        syncVersion.set(2);
+        fixture.detectChanges();
+        await settle(fixture);
+        expect(host.querySelector('.unsynced-marker')?.textContent)
+            .toContain('Not synced yet. Changes are saved on this device.');
+    });
+
+    it('retries syncing from the marker and clears it when the status turns synced', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.getCollectionSyncState
+            .mockResolvedValueOnce('failed')
+            .mockResolvedValue('synced');
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        expect(host.querySelector('.unsynced-marker')).not.toBeNull();
+        host.querySelector<HTMLButtonElement>('.unsynced-retry')!.click();
+        fixture.detectChanges();
+        await vi.waitFor(() => {
+            expect(refreshData).toHaveBeenCalledOnce();
+        });
+        await settle(fixture);
+
+        expect(host.querySelector('.unsynced-marker')).toBeNull();
+    });
+
+    it('never shows the unsynced marker for a guest even when offline', async () => {
+        offline.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { host } = await renderAt('/collections/collection-1');
+
+        expect(library.getCollectionSyncState).toHaveBeenCalledWith('collection-1');
+        expect(host.querySelector('.unsynced-marker')).toBeNull();
     });
 });

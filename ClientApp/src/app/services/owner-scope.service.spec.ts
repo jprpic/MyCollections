@@ -9,6 +9,7 @@ import { AuthService } from './auth.service';
 import {
     GUEST_OWNER_ID,
     OwnerScopeService,
+    REFRESH_TIMEOUT_MS,
     SESSION_RESTORE_TIMEOUT_MS,
 } from './owner-scope.service';
 import { SyncEngine } from './sync-engine';
@@ -17,6 +18,12 @@ import { SYNC_DATABASE_NAME, SyncRepository } from './sync-repository';
 interface FakeAuth {
     initialized: WritableSignal<boolean>;
     user: WritableSignal<User | null>;
+}
+
+interface FakeSyncEngine {
+    requestSync: ReturnType<typeof vi.fn<(ownerId: string) => Promise<void>>>;
+    pull: ReturnType<typeof vi.fn<(ownerId: string) => Promise<void>>>;
+    syncVersion: WritableSignal<number>;
 }
 
 function makeUser(id: string): User {
@@ -37,14 +44,18 @@ function createFakeAuth(initialized = false, user: User | null = null): FakeAuth
     };
 }
 
-function createFakeSyncEngine(): { requestSync: ReturnType<typeof vi.fn> } {
-    return { requestSync: vi.fn(async (_ownerId: string): Promise<void> => undefined) };
+function createFakeSyncEngine(): FakeSyncEngine {
+    return {
+        requestSync: vi.fn(async (_ownerId: string): Promise<void> => undefined),
+        pull: vi.fn(async (_ownerId: string): Promise<void> => undefined),
+        syncVersion: signal(0),
+    };
 }
 
 function configureDeferred(auth: FakeAuth): {
     repository: SyncRepository;
     databaseName: string;
-    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
+    syncEngine: FakeSyncEngine;
     getOwnerScope: () => OwnerScopeService;
 } {
     const databaseName = `mycollections-owner-scope-test-${crypto.randomUUID()}`;
@@ -68,7 +79,7 @@ function configure(auth: FakeAuth): {
     repository: SyncRepository;
     databaseName: string;
     ownerScope: OwnerScopeService;
-    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
+    syncEngine: FakeSyncEngine;
 } {
     const deferred = configureDeferred(auth);
     return {
@@ -87,6 +98,37 @@ function collectionEntity(id: string, name: string) {
     };
 }
 
+async function flushMicrotasks(): Promise<void> {
+    for (let round = 0; round < 10; round++) {
+        await Promise.resolve();
+    }
+}
+
+async function configureSignedInAccount(accountId = 'account-a'): Promise<{
+    auth: FakeAuth;
+    repository: SyncRepository;
+    ownerScope: OwnerScopeService;
+    syncEngine: FakeSyncEngine;
+}> {
+    const auth = createFakeAuth(true, makeUser(accountId));
+    const context = configure(auth);
+    await expect(context.ownerScope.resolveOwnerId()).resolves.toBe(accountId);
+    await vi.waitFor(() => {
+        expect(context.syncEngine.pull).toHaveBeenCalled();
+    });
+    await flushMicrotasks();
+    context.syncEngine.requestSync.mockClear();
+    context.syncEngine.pull.mockClear();
+    return { auth, ...context };
+}
+
+function setVisibilityState(state: 'visible' | 'hidden'): void {
+    Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+    });
+}
+
 describe('OwnerScopeService', () => {
     beforeEach(() => {
         TestBed.resetTestingModule();
@@ -94,6 +136,7 @@ describe('OwnerScopeService', () => {
 
     afterEach(() => {
         vi.useRealTimers();
+        delete (document as unknown as Record<string, unknown>)['visibilityState'];
         TestBed.resetTestingModule();
     });
 
@@ -269,7 +312,7 @@ describe('OwnerScopeService', () => {
         expect(ownerScope.activeOwnerId()).toBe('account-a');
     });
 
-    it('schedules sync once after a committed claim to an account scope', async () => {
+    it('schedules sync after a committed claim and starts one startup refresh', async () => {
         const auth = createFakeAuth(true, makeUser('account-a'));
         const { repository, getOwnerScope, syncEngine } = configureDeferred(auth);
         await repository.create(GUEST_OWNER_ID, [collectionEntity('collection-1', 'Vinyls')]);
@@ -277,16 +320,19 @@ describe('OwnerScopeService', () => {
         TestBed.flushEffects();
 
         await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
-        await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
-
         await vi.waitFor(() => {
-            expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+            expect(syncEngine.pull).toHaveBeenCalledTimes(1);
         });
+        const callsBeforeSignOut = syncEngine.requestSync.mock.calls.length;
+        expect(callsBeforeSignOut).toBeGreaterThanOrEqual(1);
         expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+        expect(syncEngine.pull).toHaveBeenCalledWith('account-a');
 
+        await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
         auth.user.set(null);
         await expect(ownerScope.resolveOwnerId()).resolves.toBe(GUEST_OWNER_ID);
-        expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        expect(syncEngine.requestSync).toHaveBeenCalledTimes(callsBeforeSignOut);
+        expect(syncEngine.pull).toHaveBeenCalledTimes(1);
     });
 
     it('does not schedule sync when the claim transaction fails', async () => {
@@ -301,5 +347,242 @@ describe('OwnerScopeService', () => {
 
         expect(ownerScope.activeOwnerId()).toBe(GUEST_OWNER_ID);
         expect(syncEngine.requestSync).not.toHaveBeenCalled();
+    });
+
+    it('starts one refresh after the account scope transition on startup', async () => {
+        const auth = createFakeAuth(true, makeUser('account-a'));
+        const { ownerScope, syncEngine } = configure(auth);
+
+        await expect(ownerScope.resolveOwnerId()).resolves.toBe('account-a');
+        await vi.waitFor(() => {
+            expect(syncEngine.pull).toHaveBeenCalledWith('account-a');
+        });
+        await flushMicrotasks();
+
+        expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+        expect(syncEngine.pull).toHaveBeenCalledTimes(1);
+        expect(ownerScope.refreshVersion()).toBe(1);
+    });
+
+    it('resolves guest without touching the engine or versions', async () => {
+        const auth = createFakeAuth(true, null);
+        const { ownerScope, syncEngine } = configure(auth);
+
+        await expect(ownerScope.refreshData()).resolves.toBe('guest');
+
+        expect(syncEngine.requestSync).not.toHaveBeenCalled();
+        expect(syncEngine.pull).not.toHaveBeenCalled();
+        expect(ownerScope.refreshVersion()).toBe(0);
+    });
+
+    it('shares one in-flight refresh pass and outcome across concurrent callers', async () => {
+        const account = await configureSignedInAccount();
+        let resolvePull!: () => void;
+        account.syncEngine.pull.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            resolvePull = resolve;
+        }));
+
+        const first = account.ownerScope.refreshData();
+        const second = account.ownerScope.refreshData();
+        expect(second).toBe(first);
+        await flushMicrotasks();
+
+        expect(account.syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        expect(account.syncEngine.pull).toHaveBeenCalledTimes(1);
+
+        resolvePull();
+        await expect(Promise.all([first, second])).resolves.toEqual(['refreshed', 'refreshed']);
+    });
+
+    it('pushes queued writes before pulling', async () => {
+        const account = await configureSignedInAccount();
+        const events: string[] = [];
+        let resolvePush!: () => void;
+        account.syncEngine.requestSync.mockImplementationOnce(async () => {
+            events.push('push-start');
+            await new Promise<void>((resolve) => {
+                resolvePush = resolve;
+            });
+            events.push('push-end');
+        });
+        account.syncEngine.pull.mockImplementationOnce(async () => {
+            events.push('pull');
+        });
+
+        const outcome = account.ownerScope.refreshData();
+        await flushMicrotasks();
+        expect(events).toEqual(['push-start']);
+
+        let settled = false;
+        void outcome.then(() => { settled = true; });
+        await flushMicrotasks();
+        expect(settled).toBe(false);
+
+        resolvePush();
+        await expect(outcome).resolves.toBe('refreshed');
+        expect(events).toEqual(['push-start', 'push-end', 'pull']);
+    });
+
+    it('resolves failed on a pull error, bumps refreshVersion, and lets a later trigger run', async () => {
+        const account = await configureSignedInAccount();
+        const before = account.ownerScope.refreshVersion();
+        account.syncEngine.pull.mockRejectedValueOnce(new Error('stream down'));
+
+        await expect(account.ownerScope.refreshData()).resolves.toBe('failed');
+        expect(account.ownerScope.refreshVersion()).toBe(before + 1);
+
+        await expect(account.ownerScope.refreshData()).resolves.toBe('refreshed');
+        expect(account.syncEngine.pull).toHaveBeenCalledTimes(2);
+        expect(account.ownerScope.refreshVersion()).toBe(before + 2);
+    });
+
+    it('resolves failed without pulling when the push fails', async () => {
+        const account = await configureSignedInAccount();
+        account.syncEngine.requestSync.mockRejectedValueOnce(new Error('push down'));
+
+        await expect(account.ownerScope.refreshData()).resolves.toBe('failed');
+        expect(account.syncEngine.pull).not.toHaveBeenCalled();
+    });
+
+    it('times out a hung refresh, releases the slot, and still bumps when the late pass settles', async () => {
+        const account = await configureSignedInAccount();
+        const before = account.ownerScope.refreshVersion();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        let resolveLatePull!: () => void;
+        account.syncEngine.pull.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            resolveLatePull = resolve;
+        }));
+
+        const hung = account.ownerScope.refreshData();
+        await flushMicrotasks();
+        expect(account.syncEngine.pull).toHaveBeenCalledTimes(1);
+
+        await vi.advanceTimersByTimeAsync(REFRESH_TIMEOUT_MS);
+        await expect(hung).resolves.toBe('timed-out');
+        expect(account.ownerScope.refreshVersion()).toBe(before);
+
+        let resolveSecondPull!: () => void;
+        account.syncEngine.pull.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            resolveSecondPull = resolve;
+        }));
+        const second = account.ownerScope.refreshData();
+        await flushMicrotasks();
+        expect(account.syncEngine.pull).toHaveBeenCalledTimes(2);
+        resolveSecondPull();
+        await expect(second).resolves.toBe('refreshed');
+        expect(account.ownerScope.refreshVersion()).toBe(before + 1);
+
+        resolveLatePull();
+        await flushMicrotasks();
+        expect(account.ownerScope.refreshVersion()).toBe(before + 2);
+    });
+
+    it('starts a refresh when returning to the foreground and ignores hidden transitions', async () => {
+        const account = await configureSignedInAccount();
+        const before = account.ownerScope.refreshVersion();
+
+        setVisibilityState('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await flushMicrotasks();
+        expect(account.syncEngine.requestSync).not.toHaveBeenCalled();
+        expect(account.syncEngine.pull).not.toHaveBeenCalled();
+
+        setVisibilityState('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.waitFor(() => {
+            expect(account.syncEngine.pull).toHaveBeenCalledTimes(1);
+        });
+        expect(account.ownerScope.refreshVersion()).toBe(before + 1);
+    });
+
+    it('tracks offline state from events and refreshes only when connectivity returns', async () => {
+        const account = await configureSignedInAccount();
+        expect(account.ownerScope.offline()).toBe(false);
+
+        window.dispatchEvent(new Event('offline'));
+        expect(account.ownerScope.offline()).toBe(true);
+        await flushMicrotasks();
+        expect(account.syncEngine.pull).not.toHaveBeenCalled();
+
+        window.dispatchEvent(new Event('online'));
+        expect(account.ownerScope.offline()).toBe(false);
+        await vi.waitFor(() => {
+            expect(account.syncEngine.pull).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    it('does not bump refreshVersion when the active owner changes during the pass', async () => {
+        const account = await configureSignedInAccount();
+        const before = account.ownerScope.refreshVersion();
+        let resolvePull!: () => void;
+        account.syncEngine.pull.mockImplementationOnce(() => new Promise<void>((resolve) => {
+            resolvePull = resolve;
+        }));
+
+        const outcome = account.ownerScope.refreshData();
+        await flushMicrotasks();
+        account.auth.user.set(null);
+        await expect(account.ownerScope.resolveOwnerId()).resolves.toBe(GUEST_OWNER_ID);
+
+        resolvePull();
+        await expect(outcome).resolves.toBe('refreshed');
+        await flushMicrotasks();
+        expect(account.ownerScope.refreshVersion()).toBe(before);
+    });
+
+    it('derives syncState from the active owner outbox and keeps the guest synced', async () => {
+        const guestAuth = createFakeAuth(true, null);
+        const guest = configure(guestAuth);
+        await guest.repository.create(GUEST_OWNER_ID, [
+            collectionEntity('collection-guest', 'Guest'),
+        ]);
+        await guest.ownerScope.resolveOwnerId();
+        TestBed.flushEffects();
+        await flushMicrotasks();
+        expect(guest.ownerScope.syncState()).toBe('synced');
+
+        TestBed.resetTestingModule();
+        const account = await configureSignedInAccount();
+        await account.repository.create('account-a', [
+            collectionEntity('collection-1', 'Vinyls'),
+        ]);
+        account.syncEngine.syncVersion.set(1);
+        TestBed.flushEffects();
+        await vi.waitFor(() => {
+            expect(account.ownerScope.syncState()).toBe('pending');
+        });
+
+        const [pendingOperation] = await account.repository.listOutbox('account-a');
+        await account.repository.markOperationFailed('account-a', pendingOperation.key);
+        account.syncEngine.syncVersion.set(2);
+        TestBed.flushEffects();
+        await vi.waitFor(() => {
+            expect(account.ownerScope.syncState()).toBe('failed');
+        });
+
+        await account.repository.retireEntity('account-a', 'collection', 'collection-1');
+        account.syncEngine.syncVersion.set(3);
+        TestBed.flushEffects();
+        await vi.waitFor(() => {
+            expect(account.ownerScope.syncState()).toBe('synced');
+        });
+    });
+
+    it('re-reads syncState after a refresh pass settles', async () => {
+        const account = await configureSignedInAccount();
+        await account.repository.create('account-a', [
+            collectionEntity('collection-1', 'Vinyls'),
+        ]);
+        TestBed.flushEffects();
+        await vi.waitFor(() => {
+            expect(account.ownerScope.syncState()).toBe('pending');
+        });
+
+        await account.repository.retireEntity('account-a', 'collection', 'collection-1');
+        await expect(account.ownerScope.refreshData()).resolves.toBe('refreshed');
+        TestBed.flushEffects();
+        await vi.waitFor(() => {
+            expect(account.ownerScope.syncState()).toBe('synced');
+        });
     });
 });

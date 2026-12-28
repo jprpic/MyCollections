@@ -43,7 +43,11 @@ function configureLibrary(options?: {
     repository: SyncRepository;
     library: LibraryService;
     auth: { initialized: WritableSignal<boolean>; user: WritableSignal<User | null> };
-    syncEngine: { requestSync: ReturnType<typeof vi.fn> };
+    syncEngine: {
+        requestSync: ReturnType<typeof vi.fn<(ownerId: string) => Promise<void>>>;
+        pull: ReturnType<typeof vi.fn<(ownerId: string) => Promise<void>>>;
+        syncVersion: WritableSignal<number>;
+    };
 } {
     const databaseName = `mycollections-library-test-${crypto.randomUUID()}`;
     const auth = {
@@ -52,6 +56,8 @@ function configureLibrary(options?: {
     };
     const syncEngine = {
         requestSync: vi.fn(async (_ownerId: string): Promise<void> => undefined),
+        pull: vi.fn(async (_ownerId: string): Promise<void> => undefined),
+        syncVersion: signal(0),
     };
     TestBed.configureTestingModule({
         providers: [
@@ -2784,6 +2790,9 @@ describe('LibraryService owner scopes', () => {
             user: makeUser('account-a'),
         });
         await accountContext.library.listCollections();
+        await vi.waitFor(() => {
+            expect(accountContext.syncEngine.pull).toHaveBeenCalled();
+        });
         accountContext.syncEngine.requestSync.mockClear();
 
         await accountContext.library.createCollection({ name: 'Account Vinyls' });
@@ -2799,6 +2808,9 @@ describe('LibraryService owner scopes', () => {
         });
         const created = await library.createCollection({ name: 'Vinyls' });
         if (created.status !== 'created') throw new Error('expected created collection');
+        await vi.waitFor(() => {
+            expect(syncEngine.pull).toHaveBeenCalled();
+        });
         syncEngine.requestSync.mockClear();
 
         await library.updateCollection(created.collection.id, { name: 'Vinyls' });
@@ -2807,5 +2819,148 @@ describe('LibraryService owner scopes', () => {
         await library.updateCollection(created.collection.id, { name: 'Records' });
         expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
         expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+    });
+
+    it('reports guest collections as synced regardless of guest outbox operations', async () => {
+        const { library } = configureLibrary({ initialized: true, user: null });
+        const created = await library.createCollection({ name: 'Vinyls' });
+        if (created.status !== 'created') throw new Error('expected created collection');
+
+        expect(await library.getCollectionSyncState(created.collection.id)).toBe('synced');
+    });
+
+    it('derives the collection sync state from its own outbox operations', async () => {
+        const { repository, library } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await library.listCollections();
+        expect(await library.getCollectionSyncState('collection-1')).toBe('synced');
+
+        await repository.create('account-a', [
+            collectionEntity('account-a', 'collection-1', 'Vinyls'),
+        ]);
+        expect(await library.getCollectionSyncState('collection-1')).toBe('pending');
+
+        const [operation] = await repository.listOutbox('account-a');
+        await repository.markOperationFailed('account-a', operation.key);
+        expect(await library.getCollectionSyncState('collection-1')).toBe('failed');
+    });
+
+    it('counts column, entry, and cell operations toward their collection only', async () => {
+        const { repository, library } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await library.listCollections();
+        await repository.create('account-a', [
+            {
+                entityType: 'bundle',
+                id: 'bundle-1',
+                fields: { name: 'Records', description: null, visibility: 'private', createdAt: '2026-12-28T10:00:00.000Z' },
+            },
+            { entityType: 'profile', id: 'account-a', fields: { displayName: 'Ada' } },
+            collectionEntity('account-a', 'collection-other', 'Other'),
+            collectionEntity('account-a', 'collection-1', 'Vinyls'),
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    label: 'Name',
+                    dataType: 'text',
+                    position: 1,
+                    enumValues: null,
+                    createdAt: '2026-12-28T10:00:00.000Z',
+                },
+            },
+            {
+                entityType: 'entry',
+                id: 'entry-1',
+                fields: { collectionId: 'collection-1', createdAt: '2026-12-28T10:00:00.000Z' },
+            },
+            {
+                entityType: 'entry_value',
+                id: 'cell-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    entryId: 'entry-1',
+                    columnId: 'column-1',
+                    value: 'Dark Side',
+                },
+            },
+        ]);
+
+        const failingNonMembers = (await repository.listOutbox('account-a')).filter((operation) =>
+            operation.entityType === 'bundle'
+            || operation.entityType === 'profile'
+            || (operation.entityType === 'collection' && operation.entityId === 'collection-other'),
+        );
+        expect(failingNonMembers.length).toBeGreaterThan(0);
+        for (const operation of failingNonMembers) {
+            await repository.markOperationFailed('account-a', operation.key);
+        }
+        expect(await library.getCollectionSyncState('collection-1')).toBe('pending');
+
+        const collectionOperation = (await repository.listOutbox('account-a')).find((operation) =>
+            operation.entityType === 'collection' && operation.entityId === 'collection-1',
+        )!;
+        await repository.retireOperation('account-a', collectionOperation.key);
+        for (const entity of [
+            { entityType: 'column' as const, id: 'column-1', key: 'column' },
+            { entityType: 'entry' as const, id: 'entry-1', key: 'entry' },
+            { entityType: 'entry_value' as const, id: 'cell-1', key: 'cell' },
+        ]) {
+            const operation = (await repository.listOutbox('account-a')).find((candidate) =>
+                candidate.entityType === entity.entityType && candidate.entityId === entity.id,
+            )!;
+            await repository.markOperationFailed('account-a', operation.key);
+            expect(await library.getCollectionSyncState('collection-1')).toBe('failed');
+            await repository.retireEntity('account-a', entity.entityType, entity.id);
+            const remaining = (await repository.listOutbox('account-a')).filter((candidate) =>
+                candidate.entityType === 'column'
+                || candidate.entityType === 'entry'
+                || candidate.entityType === 'entry_value',
+            );
+            if (remaining.length === 0) {
+                expect(await library.getCollectionSyncState('collection-1')).toBe('synced');
+            }
+        }
+    });
+
+    it('counts operations on locally tombstoned child records toward their collection', async () => {
+        const { repository, library } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await library.listCollections();
+        await repository.create('account-a', [
+            collectionEntity('account-a', 'collection-1', 'Vinyls'),
+            {
+                entityType: 'column',
+                id: 'column-1',
+                fields: {
+                    collectionId: 'collection-1',
+                    label: 'Name',
+                    dataType: 'text',
+                    position: 1,
+                    enumValues: null,
+                    createdAt: '2026-12-28T10:00:00.000Z',
+                },
+            },
+        ]);
+        const collectionOperation = (await repository.listOutbox('account-a')).find((operation) =>
+            operation.entityType === 'collection')!;
+        await repository.retireOperation('account-a', collectionOperation.key);
+        const columnOperation = (await repository.listOutbox('account-a')).find((operation) =>
+            operation.entityType === 'column')!;
+        await repository.markOperationSubmitted('account-a', columnOperation.key);
+        await repository.apply('account-a', {
+            deletes: [{ entityType: 'column', id: 'column-1' }],
+        });
+
+        expect(await repository.getRecord('account-a', 'column', 'column-1'))
+            .toMatchObject({ deletedLocally: true });
+        expect(await library.getCollectionSyncState('collection-1')).toBe('pending');
     });
 });

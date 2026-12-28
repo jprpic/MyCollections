@@ -1331,4 +1331,37 @@ describe('SyncEngine pull', () => {
             'entry down',
         ]);
     });
+
+    it('bumps syncVersion after a completed push round', async () => {
+        const { repository, engine } = configure();
+        await repository.create('account-a', [bundleEntity('bundle-1')]);
+        expect(engine.syncVersion()).toBe(0);
+
+        await engine.requestSync('account-a');
+
+        expect(engine.syncVersion()).toBe(1);
+    });
+
+    it('bumps syncVersion after a push round whose operations failed', async () => {
+        const { repository, engine, rpc } = configure();
+        await repository.create('account-a', [bundleEntity('bundle-1')]);
+        rpc.handler = () => {
+            throw new Error('network');
+        };
+
+        await engine.requestSync('account-a');
+
+        expect(engine.syncVersion()).toBe(1);
+        expect((await repository.listOutbox('account-a'))[0]).toMatchObject({ failed: true });
+    });
+
+    it('never bumps syncVersion for the guest scope or a pull', async () => {
+        const { engine, rpc } = configure();
+        rpc.pullDeltaHandler = (request) => okPull(request, [], 2);
+
+        await engine.requestSync('guest');
+        await engine.pull('account-a');
+
+        expect(engine.syncVersion()).toBe(0);
+    });
 });

@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Signal, inject, signal } from '@angular/core';
 
 import { SYNC_ENTITY_GRAPH } from '../models/sync-entity-graph';
 import { GUEST_OWNER_ID, SyncEntityType } from '../models/sync.model';
@@ -43,6 +43,9 @@ export class SyncEngine {
 
     private readonly activeRounds = new Map<string, Promise<void>>();
     private readonly followUps = new Map<string, FollowUpWaiter>();
+    private readonly roundVersion = signal(0);
+    /** Increments once per settled push round, success or failure. */
+    readonly syncVersion: Signal<number> = this.roundVersion.asReadonly();
 
     requestSync(ownerId: string): Promise<void> {
         if (ownerId === GUEST_OWNER_ID) return Promise.resolve();
@@ -99,9 +102,13 @@ export class SyncEngine {
     }
 
     private async runRound(ownerId: string): Promise<void> {
-        await this.processCreates(ownerId);
-        await this.processPatches(ownerId);
-        await this.processDeletes(ownerId);
+        try {
+            await this.processCreates(ownerId);
+            await this.processPatches(ownerId);
+            await this.processDeletes(ownerId);
+        } finally {
+            this.roundVersion.update((value) => value + 1);
+        }
     }
 
     private async processCreates(ownerId: string): Promise<void> {

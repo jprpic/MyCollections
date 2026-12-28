@@ -7,8 +7,11 @@ import type { User } from '@supabase/supabase-js';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 
 import { environment } from '../../../environments/environment';
+import { SyncState } from '../../models/sync.model';
 import { AppUpdateService } from '../../services/app-update.service';
 import { AuthService } from '../../services/auth.service';
+import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
 import { AppMenuComponent } from './app-menu';
 
 describe('AppMenuComponent', () => {
@@ -28,6 +31,12 @@ describe('AppMenuComponent', () => {
         signOut: ReturnType<typeof vi.fn<() => Promise<void>>>;
     };
     let updateService: { reloadApp: ReturnType<typeof vi.fn<() => Promise<void>>> };
+    let syncState: WritableSignal<SyncState>;
+    let offline: WritableSignal<boolean>;
+    let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
+    let ensureSignedIn: ReturnType<
+        typeof vi.fn<(action: string, returnTarget?: string) => Promise<SignInGateOutcome>>
+    >;
     let router: { url: string };
 
     beforeEach(async () => {
@@ -41,6 +50,10 @@ describe('AppMenuComponent', () => {
             signOut: vi.fn(async () => undefined),
         };
         updateService = { reloadApp: vi.fn(async () => undefined) };
+        syncState = signal<SyncState>('synced');
+        offline = signal(false);
+        refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
+        ensureSignedIn = vi.fn(async (): Promise<SignInGateOutcome> => 'signed-in');
         router = { url: '/collections/collection-1' };
 
         await TestBed.configureTestingModule({
@@ -48,6 +61,15 @@ describe('AppMenuComponent', () => {
             providers: [
                 { provide: AuthService, useValue: authService },
                 { provide: AppUpdateService, useValue: updateService },
+                {
+                    provide: OwnerScopeService,
+                    useValue: {
+                        syncState: syncState.asReadonly(),
+                        offline: offline.asReadonly(),
+                        refreshData,
+                    },
+                },
+                { provide: SignInGateService, useValue: { ensureSignedIn } },
                 { provide: Router, useValue: router },
             ],
         }).compileComponents();
@@ -176,5 +198,139 @@ describe('AppMenuComponent', () => {
         await fixture.whenStable();
 
         expect(updateService.reloadApp).toHaveBeenCalledOnce();
+    });
+
+    it('offers Refresh data as a separate menu row from Reload app', () => {
+        const { host } = openMenu();
+
+        const refresh = host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]');
+        const reload = host.querySelector<HTMLButtonElement>('[data-menu-action="reload"]');
+        expect(refresh?.textContent).toContain('Refresh data');
+        expect(reload?.textContent).toContain('Reload app');
+        expect(refresh).not.toBe(reload);
+        const rows = Array.from(host.querySelectorAll<HTMLButtonElement>('.menu-row'));
+        expect(rows.indexOf(refresh!)).toBeLessThan(rows.indexOf(reload!));
+    });
+
+    it('gates Refresh data with the sign-in gate and refreshes after signing in', async () => {
+        const { fixture, host } = openMenu();
+
+        host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!.click();
+        await vi.waitFor(() => {
+            expect(refreshData).toHaveBeenCalledOnce();
+        });
+        expect(ensureSignedIn).toHaveBeenCalledWith('Refresh data');
+        expect(refreshData).toHaveBeenCalledOnce();
+        fixture.detectChanges();
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('does not refresh when the sign-in gate is cancelled', async () => {
+        ensureSignedIn.mockResolvedValueOnce('cancelled');
+        const { fixture, host } = openMenu();
+
+        host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!.click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('Refresh data');
+        expect(refreshData).not.toHaveBeenCalled();
+        expect(host.querySelector('#app-menu-panel')).not.toBeNull();
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('does not refresh in place when Google sign-in redirects', async () => {
+        ensureSignedIn.mockResolvedValueOnce('redirected');
+        const { fixture, host } = openMenu();
+
+        host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!.click();
+        await fixture.whenStable();
+
+        expect(refreshData).not.toHaveBeenCalled();
+    });
+
+    it('disables Refresh data while the refresh is pending', async () => {
+        let resolveRefresh!: (outcome: RefreshOutcome) => void;
+        refreshData.mockImplementationOnce(() => new Promise<RefreshOutcome>((resolve) => {
+            resolveRefresh = resolve;
+        }));
+        const { fixture, host } = openMenu();
+
+        const refresh = host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!;
+        refresh.click();
+        await vi.waitFor(() => {
+            expect(refresh.disabled).toBe(true);
+        });
+        fixture.detectChanges();
+        expect(refresh.textContent).toContain('Refreshing…');
+
+        resolveRefresh('refreshed');
+        await vi.waitFor(() => {
+            expect(refresh.disabled).toBe(false);
+        });
+        fixture.detectChanges();
+        expect(refresh.textContent).toContain('Refresh data');
+    });
+
+    it('shows a quiet alert when a refresh fails or times out and clears it on toggle', async () => {
+        refreshData.mockResolvedValueOnce('failed');
+        const { fixture, host } = openMenu();
+
+        host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!.click();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[role="alert"]')?.textContent)
+                .toContain('Could not refresh data');
+        });
+
+        refreshData.mockResolvedValueOnce('timed-out');
+        host.querySelector<HTMLButtonElement>('[data-menu-action="refresh"]')!.click();
+        await vi.waitFor(() => {
+            expect(host.querySelector('[role="alert"]')?.textContent)
+                .toContain('Refreshing took too long');
+        });
+
+        host.querySelector<HTMLButtonElement>('.menu-trigger')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('#app-menu-panel')).toBeNull();
+
+        host.querySelector<HTMLButtonElement>('.menu-trigger')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it('reloads the app without refreshing data', async () => {
+        const { fixture, host } = openMenu();
+
+        host.querySelector<HTMLButtonElement>('[data-menu-action="reload"]')!.click();
+        await fixture.whenStable();
+
+        expect(updateService.reloadApp).toHaveBeenCalledOnce();
+        expect(ensureSignedIn).not.toHaveBeenCalled();
+        expect(refreshData).not.toHaveBeenCalled();
+    });
+
+    it('shows the current sync state for guest, synced, pending, failed, and offline', () => {
+        const statusText = () => {
+            const { host } = openMenu();
+            return host.querySelector('.sync-status[role="status"]')?.textContent?.trim();
+        };
+
+        authService.user.set(null);
+        expect(statusText()).toBe('Saved on this device only');
+
+        authService.user.set(testUser);
+        syncState.set('synced');
+        offline.set(false);
+        expect(statusText()).toBe('All changes saved');
+
+        syncState.set('pending');
+        expect(statusText()).toBe('Saving changes…');
+
+        offline.set(true);
+        expect(statusText()).toBe('Offline. Changes are saved on this device.');
+
+        offline.set(false);
+        syncState.set('failed');
+        expect(statusText()).toBe('Not synced yet. Changes are saved on this device.');
     });
 });

@@ -258,18 +258,20 @@ Design: [Pull remote changes into the local store](./pull-remote-changes-into-th
 
 ## Refresh data and live screen updates
 
+Design: [Refresh data and live screen updates](./refresh-data-and-live-screen-updates-implementation-design.md)
+
 **Why:** There is no realtime channel and no pull-to-refresh on an installed phone app, so the manual Refresh data action and the resume/connectivity triggers are how a second device's changes appear.
 
 **What to build:** One bounded `refreshData()` orchestration that pulls every entity type for the signed-in owner, runs on startup, on returning to the foreground, on connectivity return, and from a **Refresh data** menu action — deduplicating overlapping triggers and timing out so no caller can spin forever. Failure keeps visible data and reports the failure. When a refresh settles, open screens re-read in place through a refresh version bump: no navigation, no reload, no loading flash over visible content, and no loss of sort/filter, selection, open row form, or drafts. The menu shows the current sync state, keeps Refresh data and Reload app as separate actions, and gating Refresh data as a guest raises the sign-in gate prompt and continues after sign-in. A collection shows an unsynced-change marker only once a sync attempt has failed or the device is confirmed offline, with a retry action, and clears it on acknowledgment.
 
 **Blocked by:** Pull remote changes into the local store
 
-- [ ] Refresh data pulls all entity types under a timeout, deduplicates overlapping triggers, and resolves on failure without hanging.
-- [ ] Startup, foreground return, connectivity return, and the menu's Refresh data all use the one orchestration; a guest tapping Refresh data gets the sign-in gate and continues after sign-in.
-- [ ] A refresh with remote changes updates the open collection view, bundle view, and home list in place without reloading, without a loading flash, and without losing sort/filter, selection, or an open row form draft.
-- [ ] The menu shows sync state and has separate Refresh data and Reload app actions.
-- [ ] The collection-level unsynced-change marker appears only after a failed attempt or confirmed offline, offers retry, and clears on acknowledgment.
-- [ ] Engine and rendered tests cover trigger dedupe, timeout, hidden vs visible failure, live update with drafts preserved, and the marker lifecycle.
+- [x] Refresh data pulls all entity types under a timeout, deduplicates overlapping triggers, and resolves on failure without hanging.
+- [x] Startup, foreground return, connectivity return, and the menu's Refresh data all use the one orchestration; a guest tapping Refresh data gets the sign-in gate and continues after sign-in.
+- [x] A refresh with remote changes updates the open collection view, bundle view, and home list in place without reloading, without a loading flash, and without losing sort/filter, selection, or an open row form draft.
+- [x] The menu shows sync state and has separate Refresh data and Reload app actions.
+- [x] The collection-level unsynced-change marker appears only after a failed attempt or confirmed offline, offers retry, and clears on acknowledgment.
+- [x] Engine and rendered tests cover trigger dedupe, timeout, hidden vs visible failure, live update with drafts preserved, and the marker lifecycle.
 
 ## Limits from the single config table
 

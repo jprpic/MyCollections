@@ -35,6 +35,7 @@ import {
     UpdateColumnResult,
     UpdateEntryResult,
 } from '../models/library.model';
+import { GUEST_OWNER_ID, SyncState } from '../models/sync.model';
 import { nextBundlePosition, orderBundleMembers } from '../utils/bundle.utils';
 import { cellValueId } from '../utils/cell-id.utils';
 import {
@@ -48,7 +49,14 @@ import {
 } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
 import { getCollectionPreset } from '../utils/presets.utils';
-import { EntityPatch, EntityRecord, NewEntity, SyncRepository } from './sync-repository';
+import { summarizeSyncState } from '../utils/sync-feedback.utils';
+import {
+    EntityPatch,
+    EntityRecord,
+    NewEntity,
+    OutboxOperation,
+    SyncRepository,
+} from './sync-repository';
 import { OwnerScopeService } from './owner-scope.service';
 import { SyncWrites } from './sync-writes';
 
@@ -166,6 +174,43 @@ export class LibraryService {
             collection: mapCollection(collectionRecord),
             columns: mapColumns(columnRecords, collectionId),
         };
+    }
+
+    /**
+     * Derives a collection's sync state from the active account's outbox: operations on
+     * the collection itself and on its columns, entries, and cell values count toward it;
+     * bundle and profile operations never do. Guests are always synced.
+     */
+    async getCollectionSyncState(collectionId: string): Promise<SyncState> {
+        const ownerId = await this.ownerScope.resolveOwnerId();
+        if (ownerId === GUEST_OWNER_ID) return 'synced';
+        const operations = await this.repository.listOutbox(ownerId);
+        const belonging: OutboxOperation[] = [];
+        for (const operation of operations) {
+            if (await this.belongsToCollection(ownerId, operation, collectionId)) {
+                belonging.push(operation);
+            }
+        }
+        return summarizeSyncState(belonging);
+    }
+
+    private async belongsToCollection(
+        ownerId: string,
+        operation: OutboxOperation,
+        collectionId: string,
+    ): Promise<boolean> {
+        if (operation.entityType === 'collection') {
+            return operation.entityId === collectionId;
+        }
+        if (operation.entityType === 'bundle' || operation.entityType === 'profile') {
+            return false;
+        }
+        const record = await this.repository.getRecord(
+            ownerId,
+            operation.entityType,
+            operation.entityId,
+        );
+        return record?.fields['collectionId'] === collectionId;
     }
 
     async listStandaloneCollections(): Promise<Collection[]> {

@@ -21,7 +21,8 @@ import {
 } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
-import { OwnerScopeService } from '../../services/owner-scope.service';
+import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { SyncState } from '../../models/sync.model';
 import { PrintViewComponent } from '../print-view/print-view';
 import { BundlePageComponent } from './bundle-page';
 
@@ -121,9 +122,14 @@ describe('BundlePageComponent', () => {
         addCollectionToBundle: ReturnType<
             typeof vi.fn<(bundleId: string, collectionId: string) => Promise<AddCollectionToBundleResult>>
         >;
+        getCollectionSyncState: ReturnType<typeof vi.fn<(collectionId: string) => Promise<SyncState>>>;
     };
     let isWide: WritableSignal<boolean>;
     let ownerId: WritableSignal<string>;
+    let refreshVersion: WritableSignal<number>;
+    let syncVersion: WritableSignal<number>;
+    let offline: WritableSignal<boolean>;
+    let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
     let currentBundle: Bundle;
     let currentMembers: Collection[];
     let detailsById: Map<string, CollectionDetails>;
@@ -210,9 +216,14 @@ describe('BundlePageComponent', () => {
                 detailsById.set(added.id, detailsFor(added));
                 return { status: 'added' as const, collection: added };
             }),
+            getCollectionSyncState: vi.fn(async () => 'synced' as SyncState),
         };
         ownerId = signal('guest');
         isWide = signal(false);
+        refreshVersion = signal(0);
+        syncVersion = signal(0);
+        offline = signal(false);
+        refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
@@ -236,7 +247,16 @@ describe('BundlePageComponent', () => {
                     { path: '**', component: TestHomeRouteComponent },
                 ]),
                 { provide: LibraryService, useValue: library },
-                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
+                {
+                    provide: OwnerScopeService,
+                    useValue: {
+                        activeOwnerId: ownerId.asReadonly(),
+                        refreshVersion: refreshVersion.asReadonly(),
+                        syncVersion: syncVersion.asReadonly(),
+                        offline: offline.asReadonly(),
+                        refreshData,
+                    },
+                },
                 { provide: LayoutService, useValue: { isWide } },
             ],
         }).compileComponents();
@@ -606,5 +626,72 @@ describe('BundlePageComponent', () => {
         expect(
             host.querySelector<HTMLAnchorElement>('.bundle-export-button')!.getAttribute('href'),
         ).toBe('/bundles/bundle-1/print');
+    });
+
+    it('updates tabs and the active collection in place when a refresh settles', async () => {
+        isWide.set(true);
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1/collections/collection-2');
+        expect(library.getBundle).toHaveBeenCalledTimes(1);
+
+        currentBundle = { ...currentBundle, name: 'Records updated' };
+        const added = member('collection-4', 'New tab', 4);
+        currentMembers = [...currentMembers, added];
+        detailsById.set(added.id, detailsFor(added));
+        entriesById.set('collection-2', [entryRow('collection-2', 'entry-9', 'Remote row')]);
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('.bundle-name')?.textContent).toContain('Records updated');
+        expect(tabLabels(host)).toEqual(['Vinyls', 'Wishlist', 'Favourites', 'New tab']);
+        expect(activeTabLabels(host)).toEqual(['Wishlist']);
+        expect(visibleRowNames(host)).toEqual(['Remote row']);
+        expect(router.url).toBe('/bundles/bundle-1/collections/collection-2');
+        expect(host.querySelector('.bundle-error')).toBeNull();
+    });
+
+    it('keeps Bundle settings open across a refresh', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+        host.querySelector<HTMLButtonElement>('.bundle-settings-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+
+        currentBundle = { ...currentBundle, name: 'Records updated' };
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+        expect(host.querySelector('.bundle-name')?.textContent).toContain('Records updated');
+    });
+
+    it('falls back to the first tab and replaces the URL when the active tab is removed remotely', async () => {
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1/collections/collection-2');
+        currentMembers = currentMembers.filter((item) => item.id !== 'collection-2');
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+        await vi.waitFor(() => {
+            expect(router.url).toBe('/bundles/bundle-1');
+        });
+        await settle(fixture);
+
+        expect(activeTabLabels(host)).toEqual(['Vinyls']);
+        expect(tabLabels(host)).toEqual(['Vinyls', 'Favourites']);
+        expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
+    });
+
+    it('keeps visible details when a refresh re-read fails', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+
+        library.getBundle.mockRejectedValue(new Error('read failed'));
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('.bundle-name')?.textContent).toContain('Records');
+        expect(tabLabels(host)).toEqual(['Vinyls', 'Wishlist', 'Favourites']);
+        expect(host.querySelector('.bundle-error')).toBeNull();
     });
 });

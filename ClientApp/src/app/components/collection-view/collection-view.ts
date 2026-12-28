@@ -11,11 +11,13 @@ import {
 import { RouterLink } from '@angular/router';
 
 import { CellValues, Collection, CollectionDetails, Column, EntryRow } from '../../models/library.model';
+import { SyncState } from '../../models/sync.model';
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { orderColumns } from '../../utils/column-editing.utils';
 import { formatCellValue } from '../../utils/entry-values.utils';
+import { describeSyncState } from '../../utils/sync-feedback.utils';
 import {
     SortDirection,
     TableViewState,
@@ -69,6 +71,12 @@ export class CollectionViewComponent {
     protected readonly definitionOpen = signal(false);
     protected readonly formBusy = signal(false);
     protected readonly formError = signal('');
+    protected readonly syncState = signal<SyncState>('synced');
+    protected readonly retryingSync = signal(false);
+    protected readonly unsyncedMarker = computed(() => describeSyncState({
+        state: this.syncState(),
+        offline: this.ownerScope.offline(),
+    }));
     protected readonly viewState = signal<TableViewState>(defaultViewState());
     protected readonly columns = computed(() => orderColumns(this.details()?.columns ?? []));
     protected readonly effectiveSort = computed(() =>
@@ -103,9 +111,27 @@ export class CollectionViewComponent {
             const collectionId = this.collectionId();
             untracked(() => {
                 this.viewState.set(defaultViewState());
+                this.syncState.set('synced');
+                this.retryingSync.set(false);
                 this.closeRowFormImmediately();
                 this.definitionOpen.set(false);
                 void this.load(collectionId);
+            });
+        });
+
+        effect(() => {
+            const version = this.ownerScope.syncVersion();
+            if (version === 0) return;
+            untracked(() => {
+                void this.refreshSyncState();
+            });
+        });
+
+        effect(() => {
+            const version = this.ownerScope.refreshVersion();
+            if (version === 0) return;
+            untracked(() => {
+                void this.reloadInPlace();
             });
         });
     }
@@ -144,11 +170,14 @@ export class CollectionViewComponent {
     protected async onDefinitionChanged(): Promise<void> {
         const collectionId = this.currentCollectionId;
         if (!collectionId) return;
+        const generation = ++this.loadGeneration;
         try {
-            const [details, entries] = await Promise.all([
+            const [details, entries, status] = await Promise.all([
                 this.library.getCollection(collectionId),
                 this.library.listEntries(collectionId),
+                this.library.getCollectionSyncState(collectionId),
             ]);
+            if (generation !== this.loadGeneration) return;
             if (collectionId !== this.currentCollectionId) return;
             if (!details) {
                 this.definitionOpen.set(false);
@@ -159,6 +188,7 @@ export class CollectionViewComponent {
             }
             this.details.set(details);
             this.entries.set(entries);
+            this.syncState.set(status);
             this.viewState.set(reconcileViewState(details.columns, this.viewState()));
         } catch {
             // Keep the details and entries already visible when a reload fails.
@@ -278,6 +308,19 @@ export class CollectionViewComponent {
         return lines;
     }
 
+    protected async retrySync(): Promise<void> {
+        if (this.retryingSync()) return;
+        this.retryingSync.set(true);
+        try {
+            await this.ownerScope.refreshData();
+            await this.refreshSyncState();
+        } catch {
+            // A failed retry keeps the marker visible; refreshData itself never rejects.
+        } finally {
+            this.retryingSync.set(false);
+        }
+    }
+
     private closeRowFormImmediately(): void {
         this.rowForm.set(null);
         this.formBusy.set(false);
@@ -287,12 +330,77 @@ export class CollectionViewComponent {
     private async refreshEntries(): Promise<void> {
         const collectionId = this.currentCollectionId;
         if (!collectionId) return;
+        const generation = ++this.loadGeneration;
         try {
-            const entries = await this.library.listEntries(collectionId);
+            const [entries, status] = await Promise.all([
+                this.library.listEntries(collectionId),
+                this.library.getCollectionSyncState(collectionId),
+            ]);
+            if (generation !== this.loadGeneration) return;
             if (collectionId !== this.currentCollectionId) return;
             this.entries.set(entries);
+            this.syncState.set(status);
         } catch {
             // Keep the entries already visible when a reload fails.
+        }
+    }
+
+    private async refreshSyncState(): Promise<void> {
+        const collectionId = this.currentCollectionId;
+        if (!collectionId) return;
+        const generation = this.loadGeneration;
+        try {
+            const status = await this.library.getCollectionSyncState(collectionId);
+            if (generation !== this.loadGeneration) return;
+            if (collectionId !== this.currentCollectionId) return;
+            this.syncState.set(status);
+        } catch {
+            // Keep the last known sync state when the status read fails.
+        }
+    }
+
+    private async reloadInPlace(): Promise<void> {
+        const collectionId = this.currentCollectionId;
+        if (!collectionId) {
+            if (this.loadError() && this.collectionId()) {
+                await this.load(this.collectionId());
+            }
+            return;
+        }
+        const generation = ++this.loadGeneration;
+        try {
+            const [details, entries, status] = await Promise.all([
+                this.library.getCollection(collectionId),
+                this.library.listEntries(collectionId),
+                this.library.getCollectionSyncState(collectionId),
+            ]);
+            if (generation !== this.loadGeneration) return;
+            if (collectionId !== this.currentCollectionId) return;
+            if (!details) {
+                this.currentCollectionId = '';
+                this.details.set(null);
+                this.entries.set([]);
+                this.definitionOpen.set(false);
+                this.closeRowFormImmediately();
+                this.notFound.set(true);
+                return;
+            }
+            this.details.set(details);
+            this.entries.set(entries);
+            this.syncState.set(status);
+            this.viewState.set(reconcileViewState(details.columns, this.viewState()));
+            this.reconcileRowForm(entries);
+        } catch {
+            // Keep visible details, entries, and status when a silent re-read fails.
+        }
+    }
+
+    private reconcileRowForm(entries: EntryRow[]): void {
+        const state = this.rowForm();
+        if (!state || state.mode !== 'edit' || !state.row) return;
+        const entryId = state.row.entry.id;
+        if (!entries.some((row) => row.entry.id === entryId)) {
+            this.closeRowFormImmediately();
         }
     }
 
@@ -301,9 +409,10 @@ export class CollectionViewComponent {
         this.notFound.set(false);
         this.loadError.set('');
         try {
-            const [details, entries] = await Promise.all([
+            const [details, entries, status] = await Promise.all([
                 this.library.getCollection(collectionId),
                 this.library.listEntries(collectionId),
+                this.library.getCollectionSyncState(collectionId),
             ]);
             if (generation !== this.loadGeneration) return;
             if (!details) {
@@ -316,6 +425,7 @@ export class CollectionViewComponent {
             this.currentCollectionId = collectionId;
             this.details.set(details);
             this.entries.set(entries);
+            this.syncState.set(status);
             this.loaded.emit(details.collection);
         } catch {
             if (generation !== this.loadGeneration) return;

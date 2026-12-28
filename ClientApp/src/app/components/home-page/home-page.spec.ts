@@ -39,6 +39,7 @@ describe('HomePageComponent', () => {
         createBundle: ReturnType<typeof vi.fn<(input: CreateBundleInput) => Promise<CreateBundleResult>>>;
     };
     let ownerId: WritableSignal<string>;
+    let refreshVersion: WritableSignal<number>;
 
     const newerCollection: Collection = {
         id: 'collection-2',
@@ -82,6 +83,7 @@ describe('HomePageComponent', () => {
             createBundle: vi.fn(async () => ({ status: 'invalid-name' })),
         };
         ownerId = signal('guest');
+        refreshVersion = signal(0);
         await TestBed.configureTestingModule({
             imports: [HomePageComponent],
             providers: [
@@ -91,7 +93,13 @@ describe('HomePageComponent', () => {
                     { path: 'bundles/:bundleId', component: TestBundleRouteComponent },
                 ]),
                 { provide: LibraryService, useValue: library },
-                { provide: OwnerScopeService, useValue: { activeOwnerId: ownerId.asReadonly() } },
+                {
+                    provide: OwnerScopeService,
+                    useValue: {
+                        activeOwnerId: ownerId.asReadonly(),
+                        refreshVersion: refreshVersion.asReadonly(),
+                    },
+                },
             ],
         }).compileComponents();
     });
@@ -517,5 +525,50 @@ describe('HomePageComponent', () => {
 
         expect(library.listStandaloneCollections).toHaveBeenCalledTimes(2);
         expect(host.querySelector('.collection-card-name')?.textContent).toContain('Vinyls');
+    });
+
+    it('updates the list in place on refresh without a loading state and keeps the create-form draft', async () => {
+        library.listStandaloneCollections
+            .mockResolvedValueOnce([olderCollection])
+            .mockResolvedValueOnce([newerCollection, olderCollection]);
+        library.listBundles.mockResolvedValue([]);
+        const { fixture, host } = await renderHome();
+        await openCreateForm(fixture, host);
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#create-collection-name')!, 'Draft');
+
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        expect(host.querySelector('.home-loading')).toBeNull();
+        expect(host.querySelector('.collection-card-name')?.textContent).toContain('Books');
+
+        await vi.waitFor(() => {
+            expect(library.listStandaloneCollections).toHaveBeenCalledTimes(2);
+            expect(host.querySelector('.collection-card-name')?.textContent).toContain('Vinyls');
+        });
+        fixture.detectChanges();
+
+        expect(host.querySelector('.home-loading')).toBeNull();
+        expect(Array.from(host.querySelectorAll('.collection-card-name'))
+            .map((element) => element.textContent?.trim()))
+            .toEqual(['Vinyls', 'Books']);
+        expect(host.querySelector<HTMLInputElement>('#create-collection-name')!.value).toBe('Draft');
+    });
+
+    it('keeps the visible list and shows no error when a silent refresh fails', async () => {
+        library.listStandaloneCollections.mockResolvedValueOnce([olderCollection]);
+        library.listBundles.mockResolvedValue([]);
+        const { fixture, host } = await renderHome();
+        expect(host.querySelector('.collection-card-name')?.textContent).toContain('Books');
+
+        library.listStandaloneCollections.mockRejectedValue(new Error('read failed'));
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('.collection-card-name')?.textContent).toContain('Books');
+        expect(host.querySelector('.home-error')).toBeNull();
+        expect(host.querySelector('.home-loading')).toBeNull();
     });
 });

@@ -11,6 +11,7 @@ import { AppUpdateService } from './services/app-update.service';
 import { AuthService } from './services/auth.service';
 import { LayoutService } from './services/layout.service';
 import { LibraryService } from './services/library.service';
+import { OwnerScopeService } from './services/owner-scope.service';
 import { SignInGateRequest, SignInGateService } from './services/sign-in-gate.service';
 
 describe('App', () => {
@@ -54,11 +55,20 @@ describe('App', () => {
                     },
                 },
                 {
+                    provide: OwnerScopeService,
+                    useValue: {
+                        syncState: signal('synced').asReadonly(),
+                        offline: signal(false).asReadonly(),
+                        refreshData: vi.fn(async () => 'refreshed' as const),
+                    },
+                },
+                {
                     provide: SignInGateService,
                     useValue: {
                         request: signal<SignInGateRequest | null>(null),
                         completeSignIn: vi.fn(async () => undefined),
                         startGoogleSignIn: vi.fn(async () => undefined),
+                        ensureSignedIn: vi.fn(async () => 'signed-in' as const),
                         cancel: vi.fn(),
                     },
                 },

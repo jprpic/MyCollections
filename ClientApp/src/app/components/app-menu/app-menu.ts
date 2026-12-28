@@ -1,9 +1,12 @@
-import { Component, ElementRef, HostListener, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, HostListener, computed, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { environment } from '../../../environments/environment';
 import { AppUpdateService } from '../../services/app-update.service';
 import { AuthService } from '../../services/auth.service';
+import { OwnerScopeService } from '../../services/owner-scope.service';
+import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { describeMenuSyncState } from '../../utils/sync-feedback.utils';
 import { LocalSignInComponent } from '../local-sign-in/local-sign-in.entry';
 
 @Component({
@@ -17,13 +20,21 @@ export class AppMenuComponent {
     protected readonly auth = inject(AuthService);
     protected readonly localPasswordSignInEnabled = environment.localPasswordSignIn;
     private readonly updates = inject(AppUpdateService);
+    private readonly ownerScope = inject(OwnerScopeService);
+    private readonly gate = inject(SignInGateService);
     private readonly router = inject(Router);
     private readonly host = inject(ElementRef<HTMLElement>);
     private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
     protected readonly open = signal(false);
     protected readonly reloading = signal(false);
+    protected readonly refreshing = signal(false);
     protected readonly busy = signal(false);
     protected readonly errorMessage = signal('');
+    protected readonly syncMessage = computed(() => describeMenuSyncState({
+        signedIn: !!this.auth.user(),
+        state: this.ownerScope.syncState(),
+        offline: this.ownerScope.offline(),
+    }));
 
     protected toggleMenu(): void {
         this.open.update((open) => !open);
@@ -38,6 +49,34 @@ export class AppMenuComponent {
             await this.updates.reloadApp();
         } finally {
             this.reloading.set(false);
+        }
+    }
+
+    protected async refreshData(): Promise<void> {
+        if (this.refreshing()) return;
+
+        this.errorMessage.set('');
+        let outcome: SignInGateOutcome;
+        try {
+            outcome = await this.gate.ensureSignedIn('Refresh data');
+        } catch {
+            this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+            return;
+        }
+        if (outcome !== 'signed-in') return;
+
+        this.refreshing.set(true);
+        try {
+            const result = await this.ownerScope.refreshData();
+            if (result === 'failed') {
+                this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+            } else if (result === 'timed-out') {
+                this.errorMessage.set('Refreshing took too long. Your saved data is still shown.');
+            }
+        } catch {
+            this.errorMessage.set('Could not refresh data. Check your connection and try again.');
+        } finally {
+            this.refreshing.set(false);
         }
     }
 
