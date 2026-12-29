@@ -1,0 +1,79 @@
+{
+  "configVersion": 1,
+  "timestamp": 1798557752489,
+  "index": "/MyCollections/index.html",
+  "assetGroups": [
+    {
+      "name": "app",
+      "installMode": "prefetch",
+      "updateMode": "prefetch",
+      "cacheQueryOptions": {
+        "ignoreVary": true
+      },
+      "urls": [
+        "/MyCollections/favicon.ico",
+        "/MyCollections/index.html",
+        "/MyCollections/main-UELLYDYC.js",
+        "/MyCollections/manifest.webmanifest",
+        "/MyCollections/styles-5YMRU4SH.css"
+      ],
+      "patterns": []
+    },
+    {
+      "name": "assets",
+      "installMode": "lazy",
+      "updateMode": "prefetch",
+      "cacheQueryOptions": {
+        "ignoreVary": true
+      },
+      "urls": [
+        "/MyCollections/icons/icon-128x128.png",
+        "/MyCollections/icons/icon-144x144.png",
+        "/MyCollections/icons/icon-152x152.png",
+        "/MyCollections/icons/icon-180x180.png",
+        "/MyCollections/icons/icon-192x192.png",
+        "/MyCollections/icons/icon-384x384.png",
+        "/MyCollections/icons/icon-512x512.png",
+        "/MyCollections/icons/icon-72x72.png",
+        "/MyCollections/icons/icon-96x96.png"
+      ],
+      "patterns": []
+    }
+  ],
+  "dataGroups": [],
+  "hashTable": {
+    "/MyCollections/favicon.ico": "6d106fdb80a5214633bce6b91f8bc2108c5df78b",
+    "/MyCollections/icons/icon-128x128.png": "24bc2767a30fb9aeb21b3f9a861a0fd9775b9b78",
+    "/MyCollections/icons/icon-144x144.png": "9ad5c18a0899abe58c25a59d2169b505b5bc40c1",
+    "/MyCollections/icons/icon-152x152.png": "90b858c07ddbad321431692b4505e855a2a782a7",
+    "/MyCollections/icons/icon-180x180.png": "84b3df1d19813c98ed9b3fe208cade2f3c487bfc",
+    "/MyCollections/icons/icon-192x192.png": "09a58239d2f6b17981a51a32812d7e6e8225724b",
+    "/MyCollections/icons/icon-384x384.png": "ba023a645fd3cb3065e1512d7be37e99f3da8346",
+    "/MyCollections/icons/icon-512x512.png": "764e491072b821813147483fe71824a4c8780316",
+    "/MyCollections/icons/icon-72x72.png": "a95fd7a70d40b6efac123261233f1fb0e0a61d49",
+    "/MyCollections/icons/icon-96x96.png": "726468336d3090f16ff93f51434dac32ba17b274",
+    "/MyCollections/index.html": "2d6288fc3492e8ab08cb654b48bd748d98e1d4bb",
+    "/MyCollections/main-UELLYDYC.js": "206033460b8dff0623eeb0932ff58cd7d35a5704",
+    "/MyCollections/manifest.webmanifest": "6513767c9f7fdd0677f5fc9facb949154f726e4b",
+    "/MyCollections/styles-5YMRU4SH.css": "840319ca38d1fc03762b88e30b9afa5698ff1600"
+  },
+  "navigationUrls": [
+    {
+      "positive": true,
+      "regex": "^\\/.*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*\\.[^/]*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*__[^/]*$"
+    },
+    {
+      "positive": false,
+      "regex": "^\\/(?:.+\\/)?[^/]*__[^/]*\\/.*$"
+    }
+  ],
+  "navigationRequestStrategy": "performance"
+}
