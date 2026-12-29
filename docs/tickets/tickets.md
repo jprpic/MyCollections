@@ -100,12 +100,12 @@ Design: [Start from presets: Vinyls](./presets-vinyls-implementation-design.md)
 
 **Why:** A vinyl collector should get a usable record table on the first screen without knowing what "preset" means.
 
-**What to build:** A "Start from" select in the create-collection form with Empty (the default, just the Name column) and Vinyls. Vinyls pre-fills Name (text), Artist (text), Condition (enum: M, NM, VG+, VG, G+, G, F, P in that order), Year (number), and Notes (text). The preset is a fixed client-side definition and only pre-fills columns: they are ordinary columns afterwards, renameable, reorderable, and deletable like any other.
+**What to build:** A "Start from" select in the create-collection form with Empty (the default, just the Name column) and Vinyls. Vinyls pre-fills Name (text), Artist (text), Condition (enum: M, NM, VG+, VG, G+, G, F, P in that order), and Year (number). The preset is a fixed client-side definition and only pre-fills columns: they are ordinary columns afterwards, renameable, reorderable, and deletable like any other.
 
 **Blocked by:** Enum columns and the values editor
 
 - [x] The create-collection form offers "Start from" with Empty as the default and Vinyls as the other choice.
-- [x] Choosing Vinyls creates the five columns with the listed types, positions, and the Condition enum values in M→P order.
+- [x] Choosing Vinyls creates the four columns with the listed types, positions, and the Condition enum values in M→P order.
 - [x] A collection created from Vinyls behaves like any other collection: its columns can be renamed, reordered, and deleted.
 - [x] Specs cover the preset definition and the create-form choice.
 

@@ -16,14 +16,14 @@ describe('presets.utils', () => {
         ]);
     });
 
-    it('defines Vinyls with the five starter columns in order', () => {
+    it('defines Vinyls with the four starter columns in order', () => {
         const vinyls = getCollectionPreset('vinyls');
         expect(vinyls.id).toBe('vinyls');
         expect(vinyls.label).toBe('Vinyls');
         expect(vinyls.columns.map((column) => column.label))
-            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+            .toEqual(['Name', 'Artist', 'Condition', 'Year']);
         expect(vinyls.columns.map((column) => column.dataType))
-            .toEqual(['text', 'text', 'enum', 'number', 'text']);
+            .toEqual(['text', 'text', 'enum', 'number']);
         expect(vinyls.columns.filter((column) => column.dataType !== 'enum')
             .every((column) => column.enumValues === null)).toBe(true);
     });

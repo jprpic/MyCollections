@@ -1928,7 +1928,7 @@ describe('LibraryService presets', () => {
         TestBed.resetTestingModule();
     });
 
-    it('creates a Vinyls collection with five columns and six create operations in one transaction', async () => {
+    it('creates a Vinyls collection with four columns and five create operations in one transaction', async () => {
         const { repository, library } = configureLibrary();
 
         const result = await library.createCollection({
@@ -1943,19 +1943,18 @@ describe('LibraryService presets', () => {
         const columns = (await repository.readLive(GUEST_OWNER_ID, 'column'))
             .filter((record) => record.fields['collectionId'] === collectionId)
             .sort((left, right) => Number(left.fields['position']) - Number(right.fields['position']));
-        expect(columns).toHaveLength(5);
+        expect(columns).toHaveLength(4);
         expect(columns.map((column) => column.fields['label']))
-            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+            .toEqual(['Name', 'Artist', 'Condition', 'Year']);
         expect(columns.map((column) => column.fields['dataType']))
-            .toEqual(['text', 'text', 'enum', 'number', 'text']);
-        expect(columns.map((column) => column.fields['position'])).toEqual([1, 2, 3, 4, 5]);
+            .toEqual(['text', 'text', 'enum', 'number']);
+        expect(columns.map((column) => column.fields['position'])).toEqual([1, 2, 3, 4]);
         expect(columns.every((column) => column.fields['createdAt'] === '2026-12-27T10:00:00.000Z'))
             .toBe(true);
-        expect(new Set(columns.map((column) => column.id)).size).toBe(5);
+        expect(new Set(columns.map((column) => column.id)).size).toBe(4);
         expect(columns[0].fields['enumValues']).toBeNull();
         expect(columns[1].fields['enumValues']).toBeNull();
         expect(columns[3].fields['enumValues']).toBeNull();
-        expect(columns[4].fields['enumValues']).toBeNull();
 
         const conditionValues = columns[2].fields['enumValues'] as { id: string; label: string }[];
         expect(conditionValues.map((value) => value.label))
@@ -1972,19 +1971,19 @@ describe('LibraryService presets', () => {
         ]);
 
         const outbox = await repository.listOutbox(GUEST_OWNER_ID);
-        expect(outbox).toHaveLength(6);
+        expect(outbox).toHaveLength(5);
         expect(outbox.every((operation) =>
             operation.kind === 'create'
             && operation.ownerId === GUEST_OWNER_ID
             && operation.submitted === false,
         )).toBe(true);
-        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(5);
+        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(4);
         expect(outbox.filter((operation) => operation.entityType === 'collection')).toHaveLength(1);
-        expect(new Set(outbox.map((operation) => operation.operationId)).size).toBe(6);
+        expect(new Set(outbox.map((operation) => operation.operationId)).size).toBe(5);
 
         const details = await library.getCollection(collectionId);
         expect(details?.columns.map((column) => column.label))
-            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+            .toEqual(['Name', 'Artist', 'Condition', 'Year']);
         expect(details?.columns[2].enumValues).toEqual(conditionValues);
     });
 
@@ -2038,24 +2037,24 @@ describe('LibraryService presets', () => {
         const details = await library.getCollection(collectionId);
         const columns = details!.columns;
         expect(columns.map((column) => column.label))
-            .toEqual(['Name', 'Artist', 'Condition', 'Year', 'Notes']);
+            .toEqual(['Name', 'Artist', 'Condition', 'Year']);
 
         const renamed = await library.updateColumn(columns[1].id, { label: 'Band' });
         expect(renamed.status).toBe('saved');
         if (renamed.status !== 'saved') return;
         expect(renamed.column.label).toBe('Band');
 
-        const reordered = await library.reorderColumn(columns[4].id, 'up');
+        const reordered = await library.reorderColumn(columns[3].id, 'up');
         expect(reordered.status).toBe('reordered');
         if (reordered.status !== 'reordered') return;
         expect(reordered.columns.map((column) => column.label))
-            .toEqual(['Name', 'Band', 'Condition', 'Notes', 'Year']);
-        expect(reordered.columns.map((column) => column.position)).toEqual([1, 2, 3, 4, 5]);
+            .toEqual(['Name', 'Band', 'Year', 'Condition']);
+        expect(reordered.columns.map((column) => column.position)).toEqual([1, 2, 3, 4]);
 
         expect(await library.deleteColumn(columns[3].id)).toEqual({ status: 'deleted' });
         const afterDelete = await library.getCollection(collectionId);
         expect(afterDelete?.columns.map((column) => column.label))
-            .toEqual(['Name', 'Band', 'Condition', 'Notes']);
+            .toEqual(['Name', 'Band', 'Condition']);
     });
 });
 
@@ -2606,7 +2605,7 @@ describe('LibraryService bundles', () => {
             .toEqual([['Vinyls', 1], ['Wishlist', 2]]);
         const outbox = await repository.listOutbox(GUEST_OWNER_ID);
         expect(outbox.filter((operation) => operation.entityType === 'collection')).toHaveLength(2);
-        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(6);
+        expect(outbox.filter((operation) => operation.entityType === 'column')).toHaveLength(5);
     });
 
     it('createCollection refuses a missing or deleted bundle and writes nothing', async () => {
@@ -3147,7 +3146,7 @@ describe('LibraryService owner scopes', () => {
 
         it('blocks createCollection when a preset exceeds the cached column cap', async () => {
             const { repository, library, limitsService } = configureLibrary({
-                limits: { rows: [limitRow('max_columns_per_collection', 4)] },
+                limits: { rows: [limitRow('max_columns_per_collection', 3)] },
             });
             await limitsService.initialize();
 
@@ -3156,7 +3155,7 @@ describe('LibraryService owner scopes', () => {
             expect(blocked).toEqual({
                 status: 'limit-reached',
                 limit: 'max_columns_per_collection',
-                max: 4,
+                max: 3,
             });
             expect(await repository.readLive(GUEST_OWNER_ID, 'collection')).toHaveLength(0);
             expect(await repository.readLive(GUEST_OWNER_ID, 'column')).toHaveLength(0);
@@ -3167,7 +3166,7 @@ describe('LibraryService owner scopes', () => {
 
         it('allows a preset whose columns exactly match the cached column cap', async () => {
             const { library, limitsService } = configureLibrary({
-                limits: { rows: [limitRow('max_columns_per_collection', 5)] },
+                limits: { rows: [limitRow('max_columns_per_collection', 4)] },
             });
             await limitsService.initialize();
 

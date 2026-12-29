@@ -45,7 +45,6 @@ export const COLLECTION_PRESETS: readonly CollectionPreset[] = [
             { label: 'Artist', dataType: 'text', enumValues: null },
             { label: 'Condition', dataType: 'enum', enumValues: vinylConditionValues },
             { label: 'Year', dataType: 'number', enumValues: null },
-            { label: 'Notes', dataType: 'text', enumValues: null },
         ],
     },
 ];

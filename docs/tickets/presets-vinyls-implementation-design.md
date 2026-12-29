@@ -34,7 +34,7 @@ export function getCollectionPreset(presetId: PresetId | undefined | string): Co
 Preset contents:
 
 - **Empty** — `Name` (text).
-- **Vinyls** — `Name` (text), `Artist` (text), `Condition` (enum), `Year` (number), `Notes` (text). Condition's `enumValues` are `M, NM, VG+, VG, G+, G, F, P` in that order, with fixed non-blank, unique ids (e.g. `vinyls-condition-m`, `vinyls-condition-nm`, `vinyls-condition-vg-plus`, …, `vinyls-condition-p`).
+- **Vinyls** — `Name` (text), `Artist` (text), `Condition` (enum), `Year` (number). Condition's `enumValues` are `M, NM, VG+, VG, G+, G, F, P` in that order, with fixed non-blank, unique ids (e.g. `vinyls-condition-m`, `vinyls-condition-nm`, `vinyls-condition-vg-plus`, …, `vinyls-condition-p`).
 
 Non-enum preset columns carry `enumValues: null`.
 
@@ -68,12 +68,12 @@ export interface CreateCollectionInput {
 | --- | --- |
 | Create form opens | "Start from" select shows Empty (selected) and Vinyls; Name, Description, Cancel, Create unchanged |
 | Submit with Empty selected | `createCollection({ name, description, preset: 'empty' })`; `created`; collection + 1 `Name` text column (position 1, `enumValues: null`) + 2 create outbox ops in one transaction; navigates to collection view |
-| Submit with Vinyls selected | `createCollection({ …, preset: 'vinyls' })`; `created`; collection + 5 columns at positions 1–5: Name/text, Artist/text, Condition/enum, Year/number, Notes/text; Condition `enumValues` labels `M, NM, VG+, VG, G+, G, F, P` in order with fixed unique ids; 6 create outbox ops in one transaction; navigates to collection view |
+| Submit with Vinyls selected | `createCollection({ …, preset: 'vinyls' })`; `created`; collection + 4 columns at positions 1–4: Name/text, Artist/text, Condition/enum, Year/number; Condition `enumValues` labels `M, NM, VG+, VG, G+, G, F, P` in order with fixed unique ids; 5 create outbox ops in one transaction; navigates to collection view |
 | `createCollection` called without `preset` | Empty preset behaviour (existing callers/tests unchanged) |
 | Unrecognized preset value at runtime | Resolves to Empty preset; no new result status |
 | Blank name (any preset) | `invalid-name` / quiet inline message; no collection, no columns, no outbox ops written |
 | Storage failure mid-transaction | Promise rejects; neither collection nor any column/outbox op persists |
-| Vinyls collection opened | Table/cards show the 5 columns; default sort is Name ascending; row form renders Condition as an enum select with blank choice + M…P |
+| Vinyls collection opened | Table/cards show the 4 columns; default sort is Name ascending; row form renders Condition as an enum select with blank choice + M…P |
 | Preset columns edited afterwards | Ordinary columns: rename, reorder (positions 1..n), enum value rename/reorder/delete, and delete column all behave exactly as for manually added columns; last-column guard still applies |
 | Vinyls collection sync payload | Every created column is a `column` create op with the same fields shape as `createColumn` produces; no preset marker is stored anywhere |
 
@@ -128,8 +128,8 @@ library.createCollection(input):
 
 | Seam | Spec | Scenarios |
 | --- | --- | --- |
-| `presets.utils` (pure) | `presets.utils.spec.ts` (new) | Empty has the single `Name` text column with `enumValues: null`; Vinyls has the five columns with labels, types, and order; Condition enum values are `M, NM, VG+, VG, G+, G, F, P` in order with non-blank unique ids; every preset column has a non-blank label; `DEFAULT_PRESET_ID` is `'empty'`; `getCollectionPreset(undefined)` and an unrecognized id resolve to Empty; preset labels are `Empty` and `Vinyls` |
-| `LibraryService` (real repository + `fake-indexeddb` + fake timers) | `library.service.spec.ts` (extend) | `preset: 'vinyls'` writes collection + 5 columns with expected fields/positions/enumValues and 6 create outbox ops in one transaction; explicit `preset: 'empty'` matches existing behaviour; omitted preset defaults to Empty; blank name with Vinyls writes nothing; after Vinyls creation, existing `updateColumn` (rename), `reorderColumn`, and `deleteColumn` work on preset columns |
+| `presets.utils` (pure) | `presets.utils.spec.ts` (new) | Empty has the single `Name` text column with `enumValues: null`; Vinyls has the four columns with labels, types, and order; Condition enum values are `M, NM, VG+, VG, G+, G, F, P` in order with non-blank unique ids; every preset column has a non-blank label; `DEFAULT_PRESET_ID` is `'empty'`; `getCollectionPreset(undefined)` and an unrecognized id resolve to Empty; preset labels are `Empty` and `Vinyls` |
+| `LibraryService` (real repository + `fake-indexeddb` + fake timers) | `library.service.spec.ts` (extend) | `preset: 'vinyls'` writes collection + 4 columns with expected fields/positions/enumValues and 5 create outbox ops in one transaction; explicit `preset: 'empty'` matches existing behaviour; omitted preset defaults to Empty; blank name with Vinyls writes nothing; after Vinyls creation, existing `updateColumn` (rename), `reorderColumn`, and `deleteColumn` work on preset columns |
 | `HomePageComponent` rendered (existing create-form seam) | `home-page.spec.ts` (extend) | Create form shows the "Start from" select with Empty selected by default and Vinyls as the other option; submitting with Vinyls calls `createCollection` with `preset: 'vinyls'`; submitting with the default calls it with `preset: 'empty'`; existing create tests updated for the `preset` field |
 | Project checks | `npm run typecheck`, `npx vitest run`, `npm test` | suite plus build-config verification pass |
 
