@@ -11,5 +11,13 @@ npx angular-cli-ghpages --dir=dist/ClientApp/browser
 
 ### First time only
 
-- GitHub repo Settings → Pages → Build and deployment → Source: **Deploy from a branch**, branch `gh-pages`, folder `/ (root)`. The first deploy creates the `gh-pages` branch.
-- Supabase project Auth → URL Configuration → Redirect URLs: add `https://jprpic.github.io/MyCollections/**` so Google sign-in returns to the deployed app.
+- Run the deploy command above once. `gh-pages` does not exist yet, so it will not appear in the Pages branch dropdown until that push creates it.
+- GitHub repo Settings → Pages → Build and deployment → Source: **Deploy from a branch**, branch `gh-pages`, folder `/ (root)`. (Until then, Pages is serving `main` as a Jekyll site.) Save and wait for the Pages build to finish.
+- Push the database migrations to the hosted Supabase project (the production build calls `https://iycthwrskqadbqgzyzgv.supabase.co`, and a fresh project has no tables — every REST call 404s until this is done). Run in your own terminal because `login`/`link` prompt interactively:
+  ```
+  npx supabase login
+  npx supabase link --project-ref iycthwrskqadbqgzyzgv
+  npx supabase db push --remote --yes
+  ```
+  `db push` targets the local stack by default and prints "Local database is up to date."; pass `--remote` to target the linked hosted project. It applies `supabase/migrations/*.sql` only; the local `seed.sql` fixtures are not sent. Do not use `--include-seed`. Preview first with `npx supabase db push --remote --dry-run`.
+- Supabase project Auth → URL Configuration: set Site URL to `https://jprpic.github.io/MyCollections/` and add Redirect URL `https://jprpic.github.io/MyCollections/**` so Google sign-in returns to the deployed app; enable the Google provider (client id/secret live in the Supabase Auth settings, not in app code).
