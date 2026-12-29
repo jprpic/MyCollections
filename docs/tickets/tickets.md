@@ -357,12 +357,14 @@ Implementation note: pruning a tombstoned bundle first clears `bundle_position` 
 
 ## Local test environment and smoke walkthrough
 
+Design: [Local test environment and smoke walkthrough](./local-test-environment-and-smoke-walkthrough-implementation-design.md)
+
 **Why:** Reader, sharing, and 404 paths can only be checked by hand against seeded data, and the whole app needs one documented pass before it can be called done.
 
 **What to build:** A local test environment document in the OurLife style: how to start local Supabase, the seeded users (with generated display names) and the seeded public/private collections and bundles used to exercise the reader and 404 paths, the seeded limits, and a browser smoke walkthrough per feature — guest usage past the sign-in gate, building a collection with every column type, editing the definition, bundle tabs, PDF print, a share link opened as a second signed-in user, profiles, 404 for private and removed items, a guest claim, and Refresh data catching up a second device.
 
 **Blocked by:** Refresh data and live screen updates; Limits from the single config table; Public profile and display name
 
-- [ ] Local seed data includes users, public and private collections and bundles, and enum columns usable by the reader and 404 walkthroughs.
-- [ ] `docs/local-test-environment.md` documents setup, seeded accounts and data, and the manual smoke walkthrough per feature.
-- [ ] Every smoke step matches the shipped behaviour of the completed tickets.
+- [x] Local seed data includes users, public and private collections and bundles, and enum columns usable by the reader and 404 walkthroughs.
+- [x] `docs/local-test-environment.md` documents setup, seeded accounts and data, and the manual smoke walkthrough per feature.
+- [x] Every smoke step matches the shipped behaviour of the completed tickets.

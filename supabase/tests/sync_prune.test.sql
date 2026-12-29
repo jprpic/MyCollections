@@ -2,6 +2,16 @@ begin;
 
 select plan(93);
 
+-- The seed includes fresh tombstones for the local collector. Remove them inside
+-- this rollback transaction so global prune counts never depend on seed age.
+delete from public.collections
+where owner_id = '50000000-0000-0000-0000-000000000001'
+  and deleted_at is not null;
+
+delete from public.bundles
+where owner_id = '50000000-0000-0000-0000-000000000001'
+  and deleted_at is not null;
+
 -- ------------------------------------------------------- validation/auth
 set local role authenticated;
 select set_config('request.jwt.claim.sub',

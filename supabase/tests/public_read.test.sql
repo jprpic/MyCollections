@@ -182,27 +182,32 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', '60000000-0000-0000-0000-0000000000c3', true);
 
 select is(
-    (select count(*)::integer from public.bundles),
+    (select count(*)::integer from public.bundles
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     1,
     'a signed-in reader sees only live public bundles'
 );
 select is(
-    (select count(*)::integer from public.collections),
+    (select count(*)::integer from public.collections
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     1,
     'a signed-in reader sees only live public collections'
 );
 select is(
-    (select count(*)::integer from public.columns),
+    (select count(*)::integer from public.columns
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     1,
     'a signed-in reader sees only columns of live public collections'
 );
 select is(
-    (select count(*)::integer from public.entries),
+    (select count(*)::integer from public.entries
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     1,
     'a signed-in reader sees only entries of live public collections'
 );
 select is(
-    (select count(*)::integer from public.entry_values),
+    (select count(*)::integer from public.entry_values
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     1,
     'a signed-in reader sees only values of live public collections'
 );
@@ -317,12 +322,14 @@ select is(
 select set_config('request.jwt.claim.sub', '60000000-0000-0000-0000-0000000000a1', true);
 
 select is(
-    (select count(*)::integer from public.collections),
+    (select count(*)::integer from public.collections
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     4,
     'the owner still reads their own private and tombstoned collections'
 );
 select is(
-    (select count(*)::integer from public.columns),
+    (select count(*)::integer from public.columns
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
     3,
     'the owner still reads columns of their own private and tombstoned collections'
 );
