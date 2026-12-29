@@ -1,6 +1,6 @@
 {
   "configVersion": 1,
-  "timestamp": 1798557752489,
+  "timestamp": 1798568538388,
   "index": "/MyCollections/index.html",
   "assetGroups": [
     {
@@ -11,11 +11,14 @@
         "ignoreVary": true
       },
       "urls": [
+        "/MyCollections/chunk-2SBLSOMF.js",
+        "/MyCollections/chunk-AY4LCFTV.js",
+        "/MyCollections/chunk-HDZZ4FQM.js",
         "/MyCollections/favicon.ico",
         "/MyCollections/index.html",
-        "/MyCollections/main-UELLYDYC.js",
+        "/MyCollections/main-BWVOAM7M.js",
         "/MyCollections/manifest.webmanifest",
-        "/MyCollections/styles-5YMRU4SH.css"
+        "/MyCollections/styles-OGCBNSWG.css"
       ],
       "patterns": []
     },
@@ -42,6 +45,9 @@
   ],
   "dataGroups": [],
   "hashTable": {
+    "/MyCollections/chunk-2SBLSOMF.js": "dd71de64bf747517c70737f75752fe97d23cc313",
+    "/MyCollections/chunk-AY4LCFTV.js": "9ace15bf1f9e83442eca6947c43b1c193d37c1db",
+    "/MyCollections/chunk-HDZZ4FQM.js": "820613600f8759910f4bafd0f28b41caf8d6d4dd",
     "/MyCollections/favicon.ico": "6d106fdb80a5214633bce6b91f8bc2108c5df78b",
     "/MyCollections/icons/icon-128x128.png": "24bc2767a30fb9aeb21b3f9a861a0fd9775b9b78",
     "/MyCollections/icons/icon-144x144.png": "9ad5c18a0899abe58c25a59d2169b505b5bc40c1",
@@ -52,10 +58,10 @@
     "/MyCollections/icons/icon-512x512.png": "764e491072b821813147483fe71824a4c8780316",
     "/MyCollections/icons/icon-72x72.png": "a95fd7a70d40b6efac123261233f1fb0e0a61d49",
     "/MyCollections/icons/icon-96x96.png": "726468336d3090f16ff93f51434dac32ba17b274",
-    "/MyCollections/index.html": "2d6288fc3492e8ab08cb654b48bd748d98e1d4bb",
-    "/MyCollections/main-UELLYDYC.js": "206033460b8dff0623eeb0932ff58cd7d35a5704",
+    "/MyCollections/index.html": "b96e3c98be8da3685827387a76aaf33de3373d69",
+    "/MyCollections/main-BWVOAM7M.js": "68dc1b453c70806233f4a9d2825b7ee85313ccde",
     "/MyCollections/manifest.webmanifest": "6513767c9f7fdd0677f5fc9facb949154f726e4b",
-    "/MyCollections/styles-5YMRU4SH.css": "840319ca38d1fc03762b88e30b9afa5698ff1600"
+    "/MyCollections/styles-OGCBNSWG.css": "32ce92121eebf4164b30b86d9f40c75d8061d142"
   },
   "navigationUrls": [
     {
