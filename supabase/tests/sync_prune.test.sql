@@ -350,7 +350,11 @@ values
     ('70000000-0000-0000-0000-0000000000b2', 'column', 20, 1),
     ('70000000-0000-0000-0000-0000000000b2', 'entry', 20, 1),
     ('70000000-0000-0000-0000-0000000000b2', 'entry_value', 20, 1),
-    ('70000000-0000-0000-0000-0000000000b2', 'profile', 20, 1);
+    ('70000000-0000-0000-0000-0000000000b2', 'profile', 20, 1)
+on conflict (owner_id, entity_type) do update
+set
+    high_water_revision = excluded.high_water_revision,
+    minimum_valid_revision = excluded.minimum_valid_revision;
 
 -- Create-operation receipts: expired and fresh for owner A, an expired receipt
 -- for another type, and a fresh receipt for owner B.

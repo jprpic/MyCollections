@@ -1,6 +1,6 @@
 begin;
 
-select plan(8);
+select plan(10);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values
@@ -37,6 +37,23 @@ select is(
      where id = '10000000-0000-0000-0000-0000000000ad'),
     1,
     'each user gets exactly one profile'
+);
+
+select is(
+    (select server_revision
+     from public.profiles
+     where id = '10000000-0000-0000-0000-0000000000ad'),
+    1::bigint,
+    'a sign-up profile starts at revision 1 so the first delta pull delivers it'
+);
+
+select is(
+    (select high_water_revision
+     from public.sync_streams
+     where owner_id = '10000000-0000-0000-0000-0000000000ad'
+       and entity_type = 'profile'),
+    1::bigint,
+    'the sign-up profile stream high-water mark matches its revision'
 );
 
 select throws_ok(

@@ -1586,12 +1586,12 @@ values (
 select ok(
     (
         select result->>'status' = 'patched'
-            and (result->>'server_revision')::bigint = 1
+            and (result->>'server_revision')::bigint = 2
             and result->'fields'->>'displayName' = 'Ada'
         from sync_results
         where label = 'profile_a'
     ),
-    'a profile displayName patch is trimmed and takes revision 1 on its stream'
+    'a profile displayName patch is trimmed and takes the next revision on its stream'
 );
 select is(
     (select display_name from public.profiles
@@ -2193,7 +2193,7 @@ values (
 select ok(
     (
         select result->>'status' = 'deleted'
-            and (result->>'server_revision')::bigint = 2
+            and (result->>'server_revision')::bigint = 3
         from sync_results
         where label = 'profile_delete'
     ),
@@ -2202,7 +2202,7 @@ select ok(
 select ok(
     (
         select result->>'status' = 'idempotent'
-            and (result->>'server_revision')::bigint = 2
+            and (result->>'server_revision')::bigint = 3
         from sync_results
         where label = 'profile_delete_again'
     ),
@@ -2210,7 +2210,7 @@ select ok(
 );
 select ok(
     (
-        select deleted_at is not null and server_revision = 2
+        select deleted_at is not null and server_revision = 3
         from public.profiles
         where id = '30000000-0000-0000-0000-0000000000a1'
     ),
@@ -2343,8 +2343,8 @@ select is(
      from public.sync_streams
      where owner_id = '30000000-0000-0000-0000-0000000000a1'
        and entity_type = 'profile'),
-    2::bigint,
-    'the profile stream counts the displayName patch and profile delete'
+    3::bigint,
+    'the profile stream counts the sign-up profile, displayName patch, and profile delete'
 );
 select is(
     (select name from public.bundles where id = '31000000-0000-0000-0000-0000000000b1'),

@@ -1231,8 +1231,8 @@ select is(
 );
 select is(
     (select (result->>'server_revision')::bigint from sync_results where label = 'profile_a'),
-    1::bigint,
-    'a profile create gets revision 1 on the profile stream'
+    2::bigint,
+    'a profile create gets the next revision after the sign-up profile row'
 );
 select is(
     (select display_name
@@ -1609,8 +1609,8 @@ select is(
      from public.sync_streams
      where owner_id = '30000000-0000-0000-0000-0000000000a1'
        and entity_type = 'profile'),
-    1::bigint,
-    'the owner profile stream counts only the profile create'
+    2::bigint,
+    'the owner profile stream counts the sign-up profile and the profile create'
 );
 
 select * from finish();

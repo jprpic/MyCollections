@@ -194,7 +194,11 @@ values
     ('60000000-0000-0000-0000-0000000000a1', 'column', 10, 0),
     ('60000000-0000-0000-0000-0000000000a1', 'entry', 10, 0),
     ('60000000-0000-0000-0000-0000000000a1', 'entry_value', 10, 0),
-    ('60000000-0000-0000-0000-0000000000a1', 'profile', 10, 0);
+    ('60000000-0000-0000-0000-0000000000a1', 'profile', 10, 0)
+on conflict (owner_id, entity_type) do update
+set
+    high_water_revision = excluded.high_water_revision,
+    minimum_valid_revision = excluded.minimum_valid_revision;
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub',

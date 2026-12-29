@@ -9,6 +9,8 @@ npx angular-cli-ghpages --dir=dist/ClientApp/browser
 
 `ng build` uses the `production` configuration by default. Its `baseHref` is already `/MyCollections/` in `angular.json`, so no `--base-href` flag is needed (the site is `https://jprpic.github.io/MyCollections/`). `angular-cli-ghpages` pushes `dist/ClientApp/browser` to the `gh-pages` branch and adds `.nojekyll` plus `404.html` (SPA deep-link fallback) automatically. Add `--dry-run` to build and inspect without pushing.
 
+Deep links such as `/profile` or `/c/<id>` make the browser log `GET ... 404 (Not Found)`: GitHub Pages returns the `404.html` app shell with HTTP status 404. This is expected with the SPA fallback — the app still loads and routes normally.
+
 ### First time only
 
 - Run the deploy command above once. `gh-pages` does not exist yet, so it will not appear in the Pages branch dropdown until that push creates it.

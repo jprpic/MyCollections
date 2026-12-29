@@ -110,7 +110,8 @@ values
 
 insert into public.sync_streams (owner_id, entity_type)
 values
-    ('20000000-0000-0000-0000-0000000000a1', 'bundle');
+    ('20000000-0000-0000-0000-0000000000a1', 'bundle')
+on conflict (owner_id, entity_type) do nothing;
 
 select has_table('public', 'bundles', 'bundles table exists');
 select has_table('public', 'collections', 'collections table exists');
