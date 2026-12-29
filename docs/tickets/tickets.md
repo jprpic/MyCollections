@@ -291,6 +291,8 @@ Design: [Limits from the single config table](./limits-from-the-single-config-ta
 
 ## Share a collection with a signed-in reader
 
+Design: [Share a collection with a signed-in reader](./share-a-collection-with-a-signed-in-reader-implementation-design.md)
+
 **Why:** Sharing a collection read-only with another collector is the payoff of the app, and it must never expose anything the owner didn't publish.
 
 **What to build:** Visibility on a collection, edited in the collection definition modal alongside its other fields (gated for guests through the sign-in gate), with a share-link panel showing the link and a copy action once public. Row-level security: the owner has full access to their own rows; any authenticated user can select public bundles, public collections, and the columns, entries, and cell values of public collections, plus any profile; no anonymous role can select any user data table; every write stays in the owner-checked sync RPCs. The `/c/:collectionId` reader view is fetched live from Supabase, offered only to signed-in users, and shows the collection name, description, and the owner's display name. A reader can sort and filter with their own ephemeral state on the same table/cards layouts, and nothing else: no row form, no Edit table, no export. A signed-out visitor gets the sign-in gate with the share link as the return target. Private, deleted, and nonexistent ids all render the same 404 page. Database tests prove the security rules: a signed-in non-owner reads a public collection and its data, cannot read a private one, cannot write, and the anonymous role reads no user data table.
@@ -334,16 +336,20 @@ Design: [Limits from the single config table](./limits-from-the-single-config-ta
 
 ## Prune tombstones
 
+Design: [Prune tombstones](./prune-tombstones-implementation-design.md)
+
 **Why:** Departed rows and create-operation records must not accumulate forever, and pruning must not break a device that is behind.
 
 **What to build:** A pruning routine for tombstones and create-operation records, following the OurLife approach: tombstones are pruned only behind a stream's minimum valid revision, and create-operation records are pruned after their idempotency window, advancing each stream's minimum valid revision accordingly. A client whose cursor falls behind receives `cursor_expired` and recovers through a snapshot. An operations write-up documents the pruning window, what is pruned, and what a stale client sees.
 
 **Blocked by:** Pull remote changes into the local store
 
-- [ ] Tombstones are pruned only behind the stream's minimum valid revision, and create-operation records only after their window.
-- [ ] A client pulling from a pruned cursor gets `cursor_expired` and recovers with a snapshot.
-- [ ] Database tests prove pruning removes only eligible rows and keeps snapshot/delta consistency.
-- [ ] `docs/operations/tombstone-pruning.md` documents the pruning rule and the stale-client behaviour.
+- [x] Tombstones are pruned only behind the stream's minimum valid revision, and create-operation records only after their window.
+- [x] A client pulling from a pruned cursor gets `cursor_expired` and recovers with a snapshot.
+- [x] Database tests prove pruning removes only eligible rows and keeps snapshot/delta consistency.
+- [x] `docs/operations/tombstone-pruning.md` documents the pruning rule and the stale-client behaviour.
+
+Implementation note: pruning a tombstoned bundle first clears `bundle_position` on any lingering tombstoned collection references, so the foreign key's `on delete set null` for `bundle_id` does not violate `collections_bundle_position_without_bundle`. Tombstones are absent from delta fields and snapshots, so the collection stream and its observable output are unchanged.
 
 ## Local test environment and smoke walkthrough
 
