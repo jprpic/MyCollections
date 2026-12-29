@@ -28,7 +28,7 @@
                                 [value]="draftText(column.id)"
                                 [attr.aria-invalid]="fieldErrors()[column.id] ? 'true' : null"
                                 [attr.aria-describedby]="fieldErrors()[column.id] ? fieldErrorId(column) : null"
-                                (input)="setDraft(column.id, $any($event.target).value)"
+                                (input)="setTextDraft(column.id, $any($event.target).value)"
                             >
                         }
                         @case ('number') {

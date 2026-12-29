@@ -154,7 +154,7 @@ describe('CollectionDefinitionModalComponent', () => {
 
         const dialog = host.querySelector('[role="dialog"]')!;
         expect(dialog.getAttribute('aria-modal')).toBe('true');
-        expect(host.querySelector('#definition-title')?.textContent).toContain('Edit table');
+        expect(host.querySelector('#definition-title')?.textContent).toContain('Edit collection');
         expect(host.querySelector<HTMLInputElement>('#definition-name')!.value).toBe('Vinyls');
         expect(host.querySelector<HTMLTextAreaElement>('#definition-description')!.value)
             .toBe('Records I own');

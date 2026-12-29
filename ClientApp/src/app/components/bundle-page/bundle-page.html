@@ -4,7 +4,7 @@
     <p class="bundle-error" role="alert">{{ message }}</p>
 } @else if (details(); as view) {
     <section class="bundle-page" aria-labelledby="bundle-title">
-        <a class="back-link" routerLink="/"><span aria-hidden="true">&larr;</span> Back</a>
+        <app-back-link></app-back-link>
 
         <header class="bundle-header">
             <div class="bundle-heading">
@@ -14,15 +14,15 @@
                 }
             </div>
             <div class="bundle-actions">
-                <a
-                    class="bundle-export-button"
-                    [routerLink]="['/bundles', view.bundle.id, 'print']"
-                >Export</a>
                 <button
                     type="button"
                     class="bundle-settings-button"
                     (click)="openSettings()"
                 >Bundle settings</button>
+                <a
+                    class="bundle-export-button"
+                    [routerLink]="['/bundles', view.bundle.id, 'print']"
+                >Export</a>
             </div>
         </header>
 

@@ -13,6 +13,7 @@ import {
 import { CellValues, Column } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
 import { buildEntryValues, toDraftValue } from '../../utils/entry-values.utils';
+import { capitalizeFirstLetter } from '../../utils/text.utils';
 
 @Component({
     selector: 'app-row-form',
@@ -78,6 +79,10 @@ export class RowFormComponent implements OnInit, AfterViewInit {
             });
         }
         if (this.emptyMessage()) this.emptyMessage.set('');
+    }
+
+    protected setTextDraft(columnId: string, value: string): void {
+        this.setDraft(columnId, capitalizeFirstLetter(value));
     }
 
     protected save(event?: Event): void {

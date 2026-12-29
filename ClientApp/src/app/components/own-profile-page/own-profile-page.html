@@ -12,6 +12,7 @@
     </section>
 } @else if (readyProfile(); as profile) {
     <section class="profile-page" aria-labelledby="own-profile-title">
+        <app-back-link></app-back-link>
         <h2 id="own-profile-title" class="profile-heading">Your profile</h2>
         <form class="profile-form" novalidate (submit)="onSubmit($event)">
             <label class="profile-field" for="profile-display-name">

@@ -1,0 +1,5 @@
+- as a logged in user - visiting a bundle/collection from homepage and pressing button 'back' returns to an empty homepage.
+- Adding bundle/collection/vinyl name/vinyl artist and stuff like that should begin 
+- I think that edit table is a bit misleading since we can also edit collection name/description which isn't a part of the table but rather collection contains details + table. But then again I want the app to be intuitive.
+- maybe have bundle settings and then export, order like current edit table and then export.
+- maybe have the 'MyCollections' part be clickable to return you to homepage as currently for example when going on a public profile, there is no way to return to homepage. Or if there is a better standard ui/ux. Idk how much should we lean on the natural 'back' functionality of the phone and how much should we offer the 'back' button. As I think more predictable behavior when going down the shared collections/bundles maybe a back button is more convenient.

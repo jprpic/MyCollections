@@ -14,6 +14,7 @@
     </section>
 } @else if (readyDetails(); as details) {
     <section class="reader-page" aria-labelledby="reader-title">
+        <app-back-link></app-back-link>
         <header class="reader-header">
             <h2 id="reader-title" class="reader-collection-name">{{ details.collection.name }}</h2>
             @if (details.collection.description) {

@@ -6,7 +6,7 @@ People who keep collections — vinyl records first of all — end up maintainin
 
 **MyCollections** — a minimal, offline-first collection list app, built on the same shape as OurLife (Angular PWA, IndexedDB locally, Supabase as the sync and sharing backend, no server of our own, deployed to GitHub Pages).
 
-- **Collections.** A collection starts as a list with one column, name. More columns are added on demand with a label and a type: text, number, decimal, enum, date, or bool. Columns can be renamed, reordered, and deleted from a single "Edit table" modal. ENUM values are ordered and editable in place: renaming a value keeps every entry that uses it.
+- **Collections.** A collection starts as a list with one column, name. More columns are added on demand with a label and a type: text, number, decimal, enum, date, or bool. Columns can be renamed, reordered, and deleted from a single "Edit collection" modal. ENUM values are ordered and editable in place: renaming a value keeps every entry that uses it.
 - **Entries.** Each entry is edited as a whole row in a row form, never by tapping individual cells. On a wide screen the collection is a table; on a phone it is a list of cards. Both open the same row form.
 - **Sorting and filtering.** Every column sorts by tapping its header, with the first column ascending as the default. ENUM columns filter by multi-select and text columns filter by "starts with". Sort and filter are ephemeral: they last while you are in the collection and reset when you leave it.
 - **Bundles.** An optional grouping of collections — the example is a Vinyls bundle with a Vinyls set and a Wishlist set. Inside a bundle, collections switch as tabs along the top, like sheets in a worksheet. Bundles are introduced gradually: the create flow offers "Create new..." with a choice of Collection or Bundle.
@@ -42,7 +42,7 @@ People who keep collections — vinyl records first of all — end up maintainin
 21. As a user, I want to open my collection straight from the local data on my device, so that there is no spinner and no waiting for a server.
 22. As a user, I want to rename a collection and change its description at any time, so that it stays accurate.
 23. As a user, I want to delete a collection after a confirmation that warns its entries go too, so that an accidental tap can't destroy a list.
-24. As a user, I want to edit a collection's whole definition in an "Edit table" modal, so that the collection screen itself stays clean.
+24. As a user, I want to edit a collection's whole definition in an "Edit collection" modal, so that the collection screen itself stays clean.
 25. As a user, I want the definition modal to list my columns in their order, one row each, so that I can always see the shape of my table.
 26. As a user, I want to tap a column in the list to edit its label and, for enums, its values, so that the edit form is one place per column.
 27. As a user, I want a back arrow from a column form to the column list, so that moving between columns takes no effort.
@@ -205,7 +205,7 @@ The spec and code use these terms, recorded in a `CONTEXT.md` glossary before co
 
 - **Collection** — a user-owned table of entries with its own columns. It has a name, a description, a visibility, and belongs to at most one bundle. *Avoid_: list, table, sheet, database.
 - **Column** — one field of a collection: a label, a data type (text, number, decimal, enum, date, bool), and a position (1..n). The initial "name" column is a column like any other.
-- **Collection definition** — the collection's name, description, visibility and its ordered column list, edited together in the "Edit table" modal.
+- **Collection definition** — the collection's name, description, visibility and its ordered column list, edited together in the "Edit collection" modal.
 - **Entry** — one row of a collection. Its identity is the row itself, not the form that edits it. It has a creation time and a set of cell values.
 - **Cell value** — the value an entry has for a column, or empty. A cell is identified by the (entry, column) pair.
 - **Enum value** — a choice inside an enum column: a hidden internal id, a label, and an order (1..n, the array position). Entries reference the id, never the label.
@@ -300,10 +300,10 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - `/profile` — own profile: display name editor and a link to the public profile.
 - `/u/:userId`, `/b/:bundleId` (+ an optional collection tab segment for `/b/:bundleId/collections/:collectionId`), `/c/:collectionId` — **Reader views** for signed-in users. Signed-out visitors get the sign-in gate with the requested URL as the return target.
 - `**` — a plain **Not found / 404** page. Any private, deleted, or nonexistent id resolves to this same page.
-- App chrome: a top bar with the app name, a back affordance where relevant, and a menu containing the account area, the sync state, Refresh data, and Reload app (OurLife menu conventions).
-- The create-collection form: name (required), optional description, and a "Start from" select (Empty — default; Vinyls). Creating a bundle: name (required) and optional description.
-- **Collection view** content: the collection name and description, an "Edit table" action and (for a bundle's tab content) the bundle's tab strip; the table (wide) or cards (phone); an "Add entry" action; the export action; the "share link" panel when public.
-- **Collection definition modal** ("Edit table"): top-level collection fields (name, description, visibility, and share link when public); the ordered column list (label, type, order number 1..n, up/down, delete; tapping a row opens the column form); "Add column" below the last row; the column form with label, data type (select on create; read-only on edit with the delete-and-re-add hint), enum values editor (label inputs in order, up/down, delete with the affected-entries confirmation); a back arrow returns from a column form to the list; delete collection with a confirmation.
+- App chrome: a top bar with the app name linking back to the home screen, a Back action on every page other than home that returns to the previous in-app screen (for example, from a shared profile back to the shared collection, or from a collection back to home) and falls back to home when the page was opened directly, and a menu containing the account area, the sync state, Refresh data, and Reload app (OurLife menu conventions).
+- The create-collection form: name (required), optional description, and a "Start from" select (Empty — default; Vinyls). Creating a bundle: name (required) and optional description. Typed names, descriptions, labels, display names, and text cell values capitalize their first letter as you type.
+- **Collection view** content: the collection name and description, an "Edit collection" action and (for a bundle's tab content) the bundle's tab strip; the table (wide) or cards (phone); an "Add entry" action; the export action; the "share link" panel when public.
+- **Collection definition modal** ("Edit collection"): top-level collection fields (name, description, visibility, and share link when public); the ordered column list (label, type, order number 1..n, up/down, delete; tapping a row opens the column form); "Add column" below the last row; the column form with label, data type (select on create; read-only on edit with the delete-and-re-add hint), enum values editor (label inputs in order, up/down, delete with the affected-entries confirmation); a back arrow returns from a column form to the list; delete collection with a confirmation.
 - **Bundle settings** (from the bundle view): name, description, visibility, share link when public, the member collection list with remove, and "Add collection" (new collection, or pick an existing standalone collection); delete bundle with a confirmation that states the collections stay.
 - **Row form**: a sheet on phones / a modal on wider screens, fields in column order with the type's input (text input, integer input, decimal input, enum select with a blank choice and values in order, date input, checkbox), Save, Cancel, and Delete (edit only, with a confirmation). Saves only changed cells; refuses a completely empty entry with a quiet message.
 - **Table**: sticky header, column headers as sort buttons exposing the current sort state, a small filter control on enum and text headers (multi-select popover; starts-with input), active-filter chips with a clear action, rows open the row form. **Cards**: first column value as the headline, the remaining non-empty values as label/value lines, same tap target.
@@ -332,7 +332,7 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 
 ### Reader views and profiles
 
-- Reader views are read-only screens fed by direct Supabase selects under row-level security. Nothing in a reader view writes, opens the row form, shows "Edit table", or offers PDF export; the only interactions are tab switching, sorting, filtering, and following a link to the owner's profile.
+- Reader views are read-only screens fed by direct Supabase selects under row-level security. Nothing in a reader view writes, opens the row form, shows "Edit collection", or offers PDF export; the only interactions are tab switching, sorting, filtering, and following a link to the owner's profile.
 - Row-level security: an owner has full access to their own rows; any `authenticated` user can select public bundles, public collections, and the columns/entries/cell values of public collections (and only those); `authenticated` users can select any profile; no `anon` role can select any user data table; all writes go through the security-definer sync RPCs, which check ownership.
 - A reader of a public bundle sees only that bundle's public collections as tabs; private collections are not readable at all and never appear as locked tabs.
 - A private, deleted, or missing id produces no row for the reader, which the app renders as the same 404 page.

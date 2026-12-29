@@ -590,4 +590,35 @@ describe('HomePageComponent', () => {
         expect(host.querySelector('.home-error')).toBeNull();
         expect(host.querySelector('.home-loading')).toBeNull();
     });
+
+    it('loads the list when mounted with an existing refresh version instead of staying empty', async () => {
+        refreshVersion.set(2);
+        library.listStandaloneCollections.mockResolvedValue([olderCollection]);
+        const { host } = await renderHome();
+
+        expect(host.querySelector('.home-loading')).toBeNull();
+        expect(host.querySelector('.collection-card-name')?.textContent).toContain('Books');
+    });
+
+    it('capitalizes the first letter of a typed collection name', async () => {
+        library.createCollection.mockResolvedValue({
+            status: 'created',
+            collection: { ...newerCollection, id: 'collection-1', name: 'Vinyls' },
+        });
+        const { fixture, host } = await renderHome();
+        await openCreateForm(fixture, host);
+
+        const nameInput = host.querySelector<HTMLInputElement>('#create-collection-name')!;
+        typeInto(fixture, nameInput, 'vinyls');
+        expect(nameInput.value).toBe('Vinyls');
+
+        host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        await fixture.whenStable();
+
+        expect(library.createCollection).toHaveBeenCalledWith({
+            name: 'Vinyls',
+            description: null,
+            preset: 'empty',
+        });
+    });
 });

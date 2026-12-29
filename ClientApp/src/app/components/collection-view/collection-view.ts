@@ -27,6 +27,7 @@ import {
     toggleEnumFilterValue,
     toggleSort,
 } from '../../utils/table-view.utils';
+import { BackLinkComponent } from '../back-link/back-link';
 import { CollectionDefinitionModalComponent } from '../collection-definition-modal/collection-definition-modal';
 import { CollectionGridComponent } from '../collection-grid/collection-grid';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
@@ -48,6 +49,7 @@ interface CollectionRead {
     standalone: true,
     imports: [
         RouterLink,
+        BackLinkComponent,
         NotFoundPageComponent,
         RowFormComponent,
         CollectionDefinitionModalComponent,

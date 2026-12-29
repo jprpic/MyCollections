@@ -153,7 +153,7 @@ The reset replaces disposable local data. Use two browser profiles (or two brows
 ### 2. Building a collection with every column type
 
 1. In a fresh profile or as a guest, choose **Create new...** → **Collection**, name it `Every type`, and choose **Create**. Confirm it starts with the single **Name** text column.
-2. Open **Edit table** and add columns with **Add column** for each type: text, number, decimal, date, bool, and enum. For the enum column, use the values editor to add values, rename one in place, reorder with the up/down arrows, and delete one: the delete confirmation states how many entries use the value and offers **Keep value** / **Delete value**. Save the column.
+2. Open **Edit collection** and add columns with **Add column** for each type: text, number, decimal, date, bool, and enum. For the enum column, use the values editor to add values, rename one in place, reorder with the up/down arrows, and delete one: the delete confirmation states how many entries use the value and offers **Keep value** / **Delete value**. Save the column.
 3. Open **Add entry**. Confirm the row form (sheet on a phone, modal on a wide window) shows every column in column order with the right input: text input, whole-number input, decimal input, calendar date input, checkbox, and enum select with a blank choice followed by the values in order.
 4. Try invalid values before saving: a fraction in the number column shows **Enter a whole number.**; seven decimal places or non-numeric text in the decimal column shows **Enter a number with up to 6 decimal places.**; an invalid date shows **Enter a valid date (YYYY-MM-DD).** Confirm nothing is saved while an inline error is shown.
 5. Save an entry with some cells blank. Blanks are accepted and render empty. Open **Add entry** again and try to save with every cell empty: confirm the quiet message **Add at least one value to save this entry.** and that no row is added.
@@ -163,7 +163,7 @@ The reset replaces disposable local data. Use two browser profiles (or two brows
 
 ### 3. Editing the definition
 
-1. Open **Edit table** on a collection. Confirm it shows the name, description, visibility, and the ordered column list with each column's label, type, order number from 1, up/down arrows, and delete.
+1. Open **Edit collection** on a collection. Confirm it shows the name, description, visibility, and the ordered column list with each column's label, type, order number from 1, up/down arrows, and delete.
 2. Rename the collection and change its description, then choose **Save details** and confirm the collection view updates.
 3. Tap a column row. Confirm the column form opens with **Edit column**, the type shown read-only with the delete-and-re-add hint, and the back arrow returns to the column list. On an enum column confirm the values editor still reorders and renames values.
 4. Reorder columns with the arrows and confirm the order numbers rewrite as 1..n. Delete a column with **Delete** and confirm the **Delete column "..."? Its values will be removed.** confirmation with **Keep column** / **Delete column**. On a collection with one column left confirm no delete action is offered for the last column.
@@ -191,7 +191,7 @@ The reset replaces disposable local data. Use two browser profiles (or two brows
 ### 6. Share link opened as a second signed-in user
 
 1. In the second browser profile (signed out), open `http://127.0.0.1:4200/c/b0000000-0000-0000-0000-000000000001`. Confirm the sign-in gate names the action, sign in as `reader@mycollections.test` with `LocalReader123!`, and confirm you land on the requested share link after signing in.
-2. Confirm the reader view shows **Shared Vinyls**, its description, and **by Collector 00000001** linking to the owner's profile. It shows the three seeded entries with enum labels (not ids), supports the reader's own sort and filter, and offers no **Add entry**, **Edit table**, **Export**, or row form; clicking a row does nothing.
+2. Confirm the reader view shows **Shared Vinyls**, its description, and **by Collector 00000001** linking to the owner's profile. It shows the three seeded entries with enum labels (not ids), supports the reader's own sort and filter, and offers no **Add entry**, **Edit collection**, **Export**, or row form; clicking a row does nothing.
 3. Open `http://127.0.0.1:4200/b/a0000000-0000-0000-0000-000000000001`. Confirm the bundle shows **Local Showcase**, its description, **by Collector 00000001**, and tabs for only its public member: **Shared Wishlist**. **Secret Wishlist** is neither readable nor shown as a locked tab.
 4. Switch tabs, reload, and confirm the active tab stays in the address. Open `/b/a0000000-0000-0000-0000-000000000001/collections/b0000000-0000-0000-0000-000000000003` (the private member) and confirm it falls back to the first public tab. Apply sort/filter, switch tabs, and confirm it resets.
 5. Follow the owner name link to `/u/50000000-0000-0000-0000-000000000001`. Confirm the profile shows **Collector 00000001** plus **Shared Vinyls** and **Local Showcase** newest first, with private and removed items absent.

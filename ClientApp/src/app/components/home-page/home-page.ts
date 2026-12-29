@@ -54,21 +54,14 @@ export class HomePageComponent {
     }
 
     protected async loadHome(): Promise<void> {
-        const generation = ++this.loadGeneration;
-        try {
-            const items = await this.fetchHomeItems(generation);
-            if (!items) return;
-            this.items.set(items);
-            this.loadError.set('');
-        } catch {
-            if (generation !== this.loadGeneration) return;
-            this.loadError.set('Could not load your collections.');
-        } finally {
-            if (generation === this.loadGeneration) this.loaded.set(true);
-        }
+        await this.loadHomeItems(false);
     }
 
     private async reloadHomeSilently(): Promise<void> {
+        await this.loadHomeItems(true);
+    }
+
+    private async loadHomeItems(silent: boolean): Promise<void> {
         const generation = ++this.loadGeneration;
         try {
             const items = await this.fetchHomeItems(generation);
@@ -77,7 +70,12 @@ export class HomePageComponent {
             this.loadError.set('');
         } catch {
             if (generation !== this.loadGeneration) return;
-            // Keep the visible list and show no error when a silent refresh fails.
+            // A silent refresh keeps the visible list and shows no error once loaded.
+            if (!silent || !this.loaded()) {
+                this.loadError.set('Could not load your collections.');
+            }
+        } finally {
+            if (generation === this.loadGeneration) this.loaded.set(true);
         }
     }
 

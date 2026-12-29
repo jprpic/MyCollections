@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { Location } from '@angular/common';
 import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterOutlet } from '@angular/router';
@@ -6,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Bundle, Collection } from '../../models/library.model';
 import { PublicProfileDetails } from '../../models/public-library.model';
+import { BackNavigationService } from '../../services/back-navigation.service';
 import { PublicLibraryService } from '../../services/public-library.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
 import { ReaderProfilePageComponent } from './reader-profile-page';
@@ -118,6 +120,7 @@ describe('ReaderProfilePageComponent', () => {
         expect(ensureSignedIn).toHaveBeenCalledWith('view this profile', '/u/owner-1');
         expect(getPublicProfile).toHaveBeenCalledWith('owner-1');
         expect(host.querySelector('.profile-display-name')?.textContent).toBe('Ada');
+        expect(host.querySelector('.back-link')?.getAttribute('href')).toBe('/');
 
         const items = Array.from(host.querySelectorAll<HTMLAnchorElement>('.profile-item'));
         expect(items).toHaveLength(2);
@@ -130,6 +133,21 @@ describe('ReaderProfilePageComponent', () => {
         expect(items[1].querySelector('.profile-item-kind')?.textContent?.trim()).toBe('Collection');
         expect(items[1].querySelector('.profile-item-name')?.textContent?.trim()).toBe('Vinyls');
         expect(host.querySelector('.profile-empty')).toBeNull();
+    });
+
+    it('returns to the previous in-app screen when one was visited before the profile', async () => {
+        getPublicProfile.mockResolvedValue(profileDetails());
+        const router = TestBed.inject(Router);
+        TestBed.inject(BackNavigationService);
+        await router.navigateByUrl('/');
+        const { fixture, host } = await renderAt('/u/owner-1');
+        const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
+
+        host.querySelector<HTMLAnchorElement>('.back-link')!.click();
+        fixture.detectChanges();
+
+        expect(back).toHaveBeenCalledTimes(1);
+        expect(router.url).toBe('/u/owner-1');
     });
 
     it('shows a calm message when nothing is shared publicly', async () => {

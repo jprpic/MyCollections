@@ -9,6 +9,8 @@ import {
     viewChild,
 } from '@angular/core';
 
+import { capitalizeFirstLetter } from '../../utils/text.utils';
+
 export interface CreateBundleValues {
     name: string;
     description: string | null;
@@ -35,8 +37,12 @@ export class CreateBundleFormComponent implements AfterViewInit {
     }
 
     protected onNameInput(value: string): void {
-        this.name.set(value);
+        this.name.set(capitalizeFirstLetter(value));
         if (this.nameError()) this.nameError.set('');
+    }
+
+    protected onDescriptionInput(value: string): void {
+        this.description.set(capitalizeFirstLetter(value));
     }
 
     protected submit(event?: Event): void {

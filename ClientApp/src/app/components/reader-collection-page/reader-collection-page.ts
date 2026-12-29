@@ -15,6 +15,7 @@ import {
     toggleEnumFilterValue,
     toggleSort,
 } from '../../utils/table-view.utils';
+import { BackLinkComponent } from '../back-link/back-link';
 import { CollectionGridComponent } from '../collection-grid/collection-grid';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 
@@ -28,7 +29,7 @@ type ReaderState =
 @Component({
     selector: 'app-reader-collection-page',
     standalone: true,
-    imports: [RouterLink, CollectionGridComponent, NotFoundPageComponent],
+    imports: [RouterLink, BackLinkComponent, CollectionGridComponent, NotFoundPageComponent],
     templateUrl: './reader-collection-page.html',
     styleUrl: './reader-collection-page.css',
 })

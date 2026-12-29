@@ -5,7 +5,7 @@
 } @else if (details(); as view) {
     <section class="collection-page" aria-labelledby="collection-title">
         @if (showBackLink()) {
-            <a class="back-link" routerLink="/"><span aria-hidden="true">&larr;</span> Back</a>
+            <app-back-link></app-back-link>
         }
 
         <header class="collection-header">
@@ -28,7 +28,7 @@
             </div>
             <div class="collection-actions">
                 <button type="button" class="edit-table-button" (click)="openDefinition()">
-                    Edit table
+                    Edit collection
                 </button>
                 <a
                     class="collection-export-button"

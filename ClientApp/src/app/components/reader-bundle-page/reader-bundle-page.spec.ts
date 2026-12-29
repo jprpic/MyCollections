@@ -291,6 +291,7 @@ describe('ReaderBundlePageComponent', () => {
         const ownerLink = host.querySelector<HTMLAnchorElement>('.reader-owner-link')!;
         expect(ownerLink.textContent?.trim()).toBe('Ada');
         expect(ownerLink.getAttribute('href')).toBe('/u/owner-1');
+        expect(host.querySelector('.back-link')?.getAttribute('href')).toBe('/');
 
         expect(tabLabels(host)).toEqual(['Vinyls', 'Wishlist']);
         expect(activeTabLabels(host)).toEqual(['Vinyls']);

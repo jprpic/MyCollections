@@ -343,6 +343,9 @@ describe('BundlePageComponent', () => {
         expect(host.querySelector('.bundle-name')?.textContent).toContain('Records');
         expect(host.querySelector('.bundle-description')?.textContent).toContain('My vinyls');
         expect(host.querySelector('.back-link')?.getAttribute('href')).toBe('/');
+        const actionOrder = Array.from(host.querySelectorAll('.bundle-actions > *'))
+            .map((element) => element.className.trim());
+        expect(actionOrder).toEqual(['bundle-settings-button', 'bundle-export-button']);
         expect(host.querySelector('.bundle-settings-button')?.textContent).toContain('Bundle settings');
         expect(tabLabels(host)).toEqual(['Vinyls', 'Wishlist', 'Favourites']);
         expect(activeTabLabels(host)).toEqual(['Vinyls']);

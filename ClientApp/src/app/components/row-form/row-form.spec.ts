@@ -214,6 +214,17 @@ describe('RowFormComponent', () => {
         });
     });
 
+    it('capitalizes the first letter typed into a text column', async () => {
+        const { fixture, host, saved } = await renderForm();
+
+        const textInput = host.querySelector<HTMLInputElement>('#row-form-field-text')!;
+        typeInto(fixture, textInput, 'dark side');
+        expect(textInput.value).toBe('Dark side');
+
+        submit(fixture, host);
+        expect(saved).toHaveBeenCalledWith({ text: 'Dark side' });
+    });
+
     it('shows an inline message and emits nothing for an invalid number', async () => {
         const { fixture, host, saved } = await renderForm();
         const numberInput = host.querySelector<HTMLInputElement>('#row-form-field-number')!;

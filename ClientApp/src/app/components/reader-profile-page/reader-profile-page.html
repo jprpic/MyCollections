@@ -14,6 +14,7 @@
     </section>
 } @else if (readyDetails(); as details) {
     <section class="profile-page" aria-labelledby="reader-profile-title">
+        <app-back-link></app-back-link>
         <header class="profile-header">
             <h2 id="reader-profile-title" class="profile-display-name">{{ details.displayName }}</h2>
         </header>

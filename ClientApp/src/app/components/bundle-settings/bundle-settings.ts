@@ -5,6 +5,7 @@ import { LibraryService } from '../../services/library.service';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { buildAppUrl } from '../../utils/app-url.utils';
 import { limitReachedMessage } from '../../utils/limits.utils';
+import { capitalizeFirstLetter } from '../../utils/text.utils';
 import {
     CreateCollectionFormComponent,
     CreateCollectionValues,
@@ -49,12 +50,12 @@ export class BundleSettingsComponent implements OnInit {
     }
 
     protected onNameInput(value: string): void {
-        this.nameDraft.set(value);
+        this.nameDraft.set(capitalizeFirstLetter(value));
         if (this.nameError()) this.nameError.set('');
     }
 
     protected onDescriptionInput(value: string): void {
-        this.descriptionDraft.set(value);
+        this.descriptionDraft.set(capitalizeFirstLetter(value));
     }
 
     protected onVisibilityChange(value: string): void {

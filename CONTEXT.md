@@ -13,7 +13,7 @@ One field of a collection, with a label, a data type (text, number, decimal, enu
 _Avoid_: Field, property, attribute
 
 **Collection definition**:
-A collection's name, description, visibility, and its ordered columns, edited together in the Edit table modal.
+A collection's name, description, visibility, and its ordered columns, edited together in the Edit collection modal.
 _Avoid_: Schema, table structure
 
 **Enum value**:

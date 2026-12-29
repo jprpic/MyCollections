@@ -208,6 +208,7 @@ describe('ReaderCollectionPageComponent', () => {
         const ownerLink = host.querySelector<HTMLAnchorElement>('.reader-owner-link')!;
         expect(ownerLink.textContent?.trim()).toBe('Ada');
         expect(ownerLink.getAttribute('href')).toBe('/u/owner-1');
+        expect(host.querySelector('.back-link')?.getAttribute('href')).toBe('/');
 
         const rows = Array.from(host.querySelectorAll('.collection-table tbody tr.entry-row'));
         expect(rows).toHaveLength(2);

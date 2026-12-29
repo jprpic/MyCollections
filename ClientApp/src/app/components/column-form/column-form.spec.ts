@@ -101,6 +101,21 @@ describe('ColumnFormComponent', () => {
         });
     });
 
+    it('capitalizes the first letter of a typed column label', async () => {
+        const { fixture, host, saved } = await renderForm();
+
+        const labelInput = host.querySelector<HTMLInputElement>('#column-form-label')!;
+        typeInto(fixture, labelInput, 'year');
+        expect(labelInput.value).toBe('Year');
+
+        submit(fixture, host);
+        expect(saved).toHaveBeenCalledWith({
+            label: 'Year',
+            dataType: 'text',
+            enumValues: null,
+        });
+    });
+
     it('shows an inline message and emits nothing when the label is blank', async () => {
         const { fixture, host, saved } = await renderForm();
 

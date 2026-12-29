@@ -15,6 +15,7 @@ import {
     DEFAULT_PRESET_ID,
     PresetId,
 } from '../../utils/presets.utils';
+import { capitalizeFirstLetter } from '../../utils/text.utils';
 
 export interface CreateCollectionValues {
     name: string;
@@ -47,8 +48,12 @@ export class CreateCollectionFormComponent implements AfterViewInit {
     }
 
     protected onNameInput(value: string): void {
-        this.name.set(value);
+        this.name.set(capitalizeFirstLetter(value));
         if (this.nameError()) this.nameError.set('');
+    }
+
+    protected onDescriptionInput(value: string): void {
+        this.description.set(capitalizeFirstLetter(value));
     }
 
     protected onPresetChange(value: string): void {

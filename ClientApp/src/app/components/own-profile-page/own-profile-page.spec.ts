@@ -98,6 +98,7 @@ describe('OwnProfilePageComponent', () => {
         expect(ensureSignedIn).toHaveBeenCalledWith('view your profile', '/profile');
         expect(getProfile).toHaveBeenCalled();
         expect(host.querySelector('#own-profile-title')?.textContent).toContain('Your profile');
+        expect(host.querySelector('.back-link')?.getAttribute('href')).toBe('/');
         const input = host.querySelector<HTMLInputElement>('#profile-display-name')!;
         expect(input.value).toBe('Ada');
         const link = host.querySelector<HTMLAnchorElement>('.profile-public-link')!;

@@ -26,6 +26,7 @@ import {
     removeEnumValue,
     renameEnumValue,
 } from '../../utils/column-editing.utils';
+import { capitalizeFirstLetter } from '../../utils/text.utils';
 
 export interface ColumnFormValue {
     label: string;
@@ -76,7 +77,7 @@ export class ColumnFormComponent implements OnInit, AfterViewInit {
     }
 
     protected onLabelInput(value: string): void {
-        this.label.set(value);
+        this.label.set(capitalizeFirstLetter(value));
         if (this.labelError()) this.labelError.set('');
     }
 
@@ -94,7 +95,9 @@ export class ColumnFormComponent implements OnInit, AfterViewInit {
     }
 
     protected onValueLabelInput(id: string, label: string): void {
-        this.enumValues.update((values) => renameEnumValue(values, id, label));
+        this.enumValues.update((values) =>
+            renameEnumValue(values, id, capitalizeFirstLetter(label)),
+        );
         if (this.enumValuesError()) this.enumValuesError.set('');
     }
 

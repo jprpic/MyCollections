@@ -103,6 +103,16 @@ describe('App', () => {
         expect(host.querySelector('router-outlet')).not.toBeNull();
     });
 
+    it('links the brand back to the home screen', () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+
+        const brandLink = host.querySelector<HTMLAnchorElement>('.app-brand a');
+        expect(brandLink?.getAttribute('href')).toBe('/');
+        expect(brandLink?.textContent).toContain('MyCollections');
+    });
+
     it('opens the menu, exposes its state, and runs Reload app from it', async () => {
         const fixture = TestBed.createComponent(App);
         fixture.detectChanges();

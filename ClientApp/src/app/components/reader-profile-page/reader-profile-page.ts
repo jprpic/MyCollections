@@ -5,6 +5,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { PublicProfileDetails, PublicProfileItem } from '../../models/public-library.model';
 import { PublicLibraryService } from '../../services/public-library.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { BackLinkComponent } from '../back-link/back-link';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 
 type ReaderProfileState =
@@ -17,7 +18,7 @@ type ReaderProfileState =
 @Component({
     selector: 'app-reader-profile-page',
     standalone: true,
-    imports: [RouterLink, NotFoundPageComponent],
+    imports: [RouterLink, BackLinkComponent, NotFoundPageComponent],
     templateUrl: './reader-profile-page.html',
     styleUrl: './reader-profile-page.css',
 })

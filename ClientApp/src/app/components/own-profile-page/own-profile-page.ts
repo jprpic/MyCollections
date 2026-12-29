@@ -5,6 +5,8 @@ import { Profile, UpdateProfileResult } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { capitalizeFirstLetter } from '../../utils/text.utils';
+import { BackLinkComponent } from '../back-link/back-link';
 
 type OwnProfileState =
     | { kind: 'loading' }
@@ -15,7 +17,7 @@ type OwnProfileState =
 @Component({
     selector: 'app-own-profile-page',
     standalone: true,
-    imports: [RouterLink],
+    imports: [RouterLink, BackLinkComponent],
     templateUrl: './own-profile-page.html',
     styleUrl: './own-profile-page.css',
 })
@@ -73,7 +75,7 @@ export class OwnProfilePageComponent {
     }
 
     protected onDisplayNameInput(value: string): void {
-        this.displayNameDraft.set(value);
+        this.displayNameDraft.set(capitalizeFirstLetter(value));
         if (this.nameError()) this.nameError.set('');
         if (this.savedNotice()) this.savedNotice.set('');
     }

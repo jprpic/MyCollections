@@ -5,6 +5,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { BundleDetails } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
+import { BackLinkComponent } from '../back-link/back-link';
 import { BundleSettingsComponent } from '../bundle-settings/bundle-settings';
 import { CollectionViewComponent } from '../collection-view/collection-view';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
@@ -14,6 +15,7 @@ import { NotFoundPageComponent } from '../not-found-page/not-found-page';
     standalone: true,
     imports: [
         RouterLink,
+        BackLinkComponent,
         NotFoundPageComponent,
         CollectionViewComponent,
         BundleSettingsComponent,
