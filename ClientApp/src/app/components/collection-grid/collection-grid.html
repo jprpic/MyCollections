@@ -60,24 +60,21 @@
                                     column.dataType === 'enum'
                                     && (column.enumValues?.length ?? 0) > 0
                                 ) {
-                                    <details class="enum-filter">
-                                        <summary>Filter {{ column.label }}</summary>
-                                        <div class="enum-filter-options">
-                                            @for (value of column.enumValues; track value.id) {
-                                                <label class="enum-filter-option">
-                                                    <input
-                                                        type="checkbox"
-                                                        [checked]="isEnumValueSelected(column.id, value.id)"
-                                                        (change)="enumFilterToggled.emit({
-                                                            columnId: column.id,
-                                                            valueId: value.id,
-                                                        })"
-                                                    >
-                                                    <span>{{ value.label }}</span>
-                                                </label>
-                                            }
-                                        </div>
-                                    </details>
+                                    <button
+                                        type="button"
+                                        class="enum-filter-trigger"
+                                        [class.enum-filter-trigger-open]="isEnumFilterOpen(column.id)"
+                                        [class.enum-filter-trigger-active]="enumFilterSelectedCount(column.id) > 0"
+                                        [attr.aria-label]="'Filter ' + column.label"
+                                        [attr.title]="'Filter ' + column.label"
+                                        [attr.aria-controls]="'enum-filter-panel-' + column.id"
+                                        [attr.aria-expanded]="isEnumFilterOpen(column.id)"
+                                        (click)="toggleEnumFilterPanel($event, column)"
+                                    >
+                                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                                            <path d="M4 5h16l-6 7v5l-4 2v-7z"></path>
+                                        </svg>
+                                    </button>
                                 }
                             </div>
                         </th>
@@ -114,6 +111,45 @@
             </tbody>
         </table>
     </div>
+
+    @if (openEnumColumn(); as column) {
+        <div
+            class="enum-filter-panel"
+            role="group"
+            [attr.id]="'enum-filter-panel-' + column.id"
+            [attr.aria-label]="'Filter ' + column.label"
+            [style.left.px]="enumPanelPosition().left"
+            [style.top.px]="enumPanelPosition().top"
+            [style.bottom.px]="enumPanelPosition().bottom"
+            [style.max-height.px]="enumPanelPosition().maxHeight"
+        >
+            <div class="enum-filter-heading">
+                <span class="enum-filter-title">Filter {{ column.label }}</span>
+                @if (enumFilterSelectedCount(column.id) > 0) {
+                    <button
+                        type="button"
+                        class="enum-filter-clear"
+                        (click)="filterCleared.emit(column.id)"
+                    >Clear</button>
+                }
+            </div>
+            <div class="enum-filter-options">
+                @for (value of column.enumValues; track value.id) {
+                    <label class="enum-filter-option">
+                        <input
+                            type="checkbox"
+                            [checked]="isEnumValueSelected(column.id, value.id)"
+                            (change)="enumFilterToggled.emit({
+                                columnId: column.id,
+                                valueId: value.id,
+                            })"
+                        >
+                        <span>{{ value.label }}</span>
+                    </label>
+                }
+            </div>
+        </div>
+    }
 } @else {
     <div class="collection-cards">
         @for (row of visibleEntries(); track row.entry.id) {

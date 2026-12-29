@@ -34,6 +34,7 @@
     letter-spacing: .08em;
     text-align: left;
     text-transform: uppercase;
+    vertical-align: top;
     white-space: nowrap;
 }
 
@@ -256,44 +257,137 @@ button.entry-card:hover {
     outline-offset: 1px;
 }
 
-.enum-filter {
+.enum-filter-trigger {
     position: relative;
-    font-size: .82rem;
-    font-weight: 600;
-    letter-spacing: normal;
-    text-transform: none;
-}
-
-.enum-filter summary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
     border: 1px solid var(--border);
     border-radius: 8px;
-    padding: 4px 8px;
+    padding: 0;
     background: var(--surface);
     color: var(--text-muted);
     cursor: pointer;
-    white-space: nowrap;
+    transition: border-color .16s ease, background .16s ease, color .16s ease;
+}
+
+.enum-filter-trigger svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.8;
+}
+
+.enum-filter-trigger:hover,
+.enum-filter-trigger-open {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
+.enum-filter-trigger-open,
+.enum-filter-trigger-active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-strong);
+}
+
+.enum-filter-trigger-active::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 7px;
+    height: 7px;
+    border: 2px solid var(--surface-raised);
+    border-radius: 999px;
+    background: var(--accent);
+}
+
+.enum-filter-panel {
+    position: fixed;
+    z-index: 35;
+    box-sizing: border-box;
+    display: grid;
+    gap: 2px;
+    min-width: 180px;
+    max-width: min(240px, calc(100vw - 24px));
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px;
+    background: var(--surface-raised);
+    box-shadow: var(--surface-shadow);
+    color: var(--text);
+    font-size: .84rem;
+    font-weight: 500;
+    letter-spacing: normal;
+    text-transform: none;
+    white-space: normal;
+}
+
+.enum-filter-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 6px 6px;
+}
+
+.enum-filter-title {
+    color: var(--text-muted);
+    font-size: .72rem;
+    font-weight: 800;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+
+.enum-filter-clear {
+    border: 0;
+    border-radius: 6px;
+    padding: 2px 6px;
+    background: transparent;
+    color: var(--accent-strong);
+    font-size: .78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.enum-filter-clear:hover {
+    background: var(--accent-soft);
 }
 
 .enum-filter-options {
     display: grid;
-    gap: 6px;
-    margin-top: 6px;
-    min-width: 140px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 10px 12px;
-    background: var(--surface-raised);
-    box-shadow: var(--card-shadow);
+    gap: 2px;
 }
 
 .enum-filter-option {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-height: 32px;
+    border-radius: 8px;
+    padding: 2px 6px;
     color: var(--text);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
+}
+
+.enum-filter-option:hover {
+    background: var(--accent-soft);
+}
+
+.enum-filter-option input {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
 }
 
 .visually-hidden {
@@ -310,6 +404,7 @@ button.entry-card:hover {
 
 @media (prefers-reduced-motion: reduce) {
     .entry-row,
+    .enum-filter-trigger,
     button.entry-card {
         transition: none;
     }

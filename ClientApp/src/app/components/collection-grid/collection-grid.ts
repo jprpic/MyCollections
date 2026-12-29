@@ -1,4 +1,13 @@
-import { Component, computed, inject, input, output } from '@angular/core';
+import {
+    Component,
+    DestroyRef,
+    computed,
+    effect,
+    inject,
+    input,
+    output,
+    signal,
+} from '@angular/core';
 
 import { Column, EntryRow } from '../../models/library.model';
 import { LayoutService } from '../../services/layout.service';
@@ -15,6 +24,13 @@ interface CardLine {
     columnId: string;
     label: string;
     value: string;
+}
+
+interface EnumFilterPanelPosition {
+    left: number;
+    top: number | null;
+    bottom: number | null;
+    maxHeight: number;
 }
 
 /**
@@ -44,6 +60,26 @@ export class CollectionGridComponent {
     readonly allFiltersCleared = output<void>();
 
     protected readonly layout = inject(LayoutService);
+    protected readonly openEnumColumnId = signal<string | null>(null);
+    protected readonly enumPanelPosition = signal<EnumFilterPanelPosition>({
+        left: 0,
+        top: 0,
+        bottom: null,
+        maxHeight: 260,
+    });
+    protected readonly openEnumColumn = computed(() => {
+        const columnId = this.openEnumColumnId();
+        if (!columnId || !this.layout.isWide()) return null;
+        const column = this.columns().find((candidate) => candidate.id === columnId);
+        if (
+            !column
+            || column.dataType !== 'enum'
+            || (column.enumValues?.length ?? 0) === 0
+        ) {
+            return null;
+        }
+        return column;
+    });
     protected readonly effectiveSort = computed(() =>
         resolveSort(this.columns(), this.viewState()),
     );
@@ -58,6 +94,19 @@ export class CollectionGridComponent {
         && this.visibleEntries().length === 0
         && this.filterChips().length > 0,
     );
+
+    private readonly destroyRef = inject(DestroyRef);
+    private panelTrigger: HTMLElement | null = null;
+    private detachPanelListeners: (() => void) | null = null;
+
+    constructor() {
+        effect(() => {
+            if (this.openEnumColumnId() !== null && this.openEnumColumn() === null) {
+                this.closeEnumFilterPanel();
+            }
+        });
+        this.destroyRef.onDestroy(() => this.detachEnumPanelListeners());
+    }
 
     protected ariaSort(column: Column): 'ascending' | 'descending' | 'none' {
         const direction = this.sortDirection(column);
@@ -77,6 +126,108 @@ export class CollectionGridComponent {
     protected isEnumValueSelected(columnId: string, valueId: string): boolean {
         const filter = this.viewState().filters[columnId];
         return !!filter && filter.kind === 'enum' && filter.valueIds.includes(valueId);
+    }
+
+    protected enumFilterSelectedCount(columnId: string): number {
+        const filter = this.viewState().filters[columnId];
+        return filter && filter.kind === 'enum' ? filter.valueIds.length : 0;
+    }
+
+    protected isEnumFilterOpen(columnId: string): boolean {
+        return this.openEnumColumn()?.id === columnId;
+    }
+
+    protected toggleEnumFilterPanel(event: Event, column: Column): void {
+        if (this.openEnumColumnId() === column.id) {
+            this.closeEnumFilterPanel();
+            return;
+        }
+        const trigger = event.currentTarget instanceof HTMLElement
+            ? event.currentTarget
+            : null;
+        this.openEnumColumnId.set(column.id);
+        this.panelTrigger = trigger;
+        this.positionEnumPanel(trigger);
+        this.attachEnumPanelListeners();
+    }
+
+    protected closeEnumFilterPanel(restoreFocus = false): void {
+        const wasOpen = this.openEnumColumnId() !== null;
+        this.detachEnumPanelListeners();
+        this.openEnumColumnId.set(null);
+        if (restoreFocus && wasOpen) {
+            this.panelTrigger?.focus();
+        }
+        this.panelTrigger = null;
+    }
+
+    private positionEnumPanel(trigger: HTMLElement | null): void {
+        if (!trigger) return;
+        const rect = trigger.getBoundingClientRect();
+        const viewportWidth = window.innerWidth || document.documentElement.clientWidth || 0;
+        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
+        const margin = 12;
+        const panelWidth = 200;
+        const panelGap = 6;
+        let left = rect.left;
+        if (viewportWidth > 0) {
+            left = Math.min(left, viewportWidth - panelWidth - margin);
+            left = Math.max(margin, left);
+        }
+        const spaceBelow = viewportHeight - rect.bottom - margin;
+        const spaceAbove = rect.top - margin;
+        if (spaceAbove > spaceBelow && spaceBelow < 180) {
+            this.enumPanelPosition.set({
+                left,
+                top: null,
+                bottom: Math.max(margin, viewportHeight - rect.top + panelGap),
+                maxHeight: Math.max(120, spaceAbove - panelGap),
+            });
+            return;
+        }
+        this.enumPanelPosition.set({
+            left,
+            top: Math.max(margin, rect.bottom + panelGap),
+            bottom: null,
+            maxHeight: Math.max(120, spaceBelow - panelGap),
+        });
+    }
+
+    private attachEnumPanelListeners(): void {
+        this.detachEnumPanelListeners();
+        const onPointerDown = (event: Event): void => {
+            const target = event.target;
+            if (
+                target instanceof Element
+                && target.closest('.enum-filter-panel, .enum-filter-trigger')
+            ) {
+                return;
+            }
+            this.closeEnumFilterPanel();
+        };
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            this.closeEnumFilterPanel(true);
+        };
+        const onViewportChange = (): void => {
+            this.closeEnumFilterPanel();
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown);
+        window.addEventListener('resize', onViewportChange);
+        window.addEventListener('scroll', onViewportChange, true);
+        this.detachPanelListeners = () => {
+            document.removeEventListener('pointerdown', onPointerDown, true);
+            document.removeEventListener('keydown', onKeyDown);
+            window.removeEventListener('resize', onViewportChange);
+            window.removeEventListener('scroll', onViewportChange, true);
+        };
+    }
+
+    private detachEnumPanelListeners(): void {
+        this.detachPanelListeners?.();
+        this.detachPanelListeners = null;
     }
 
     protected cellText(column: Column, row: EntryRow): string {

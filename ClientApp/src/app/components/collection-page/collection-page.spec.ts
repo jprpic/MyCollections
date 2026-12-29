@@ -790,7 +790,16 @@ describe('CollectionPageComponent', () => {
         )!;
     }
 
-    function enumOption(host: HTMLElement, label: string): HTMLInputElement {
+    function enumOption(
+        fixture: ComponentFixture<TestHostComponent>,
+        host: HTMLElement,
+        label: string,
+    ): HTMLInputElement {
+        const trigger = host.querySelector<HTMLButtonElement>('.enum-filter-trigger');
+        if (trigger?.getAttribute('aria-expanded') === 'false') {
+            trigger.click();
+            fixture.detectChanges();
+        }
         const option = Array.from(host.querySelectorAll<HTMLElement>('.enum-filter-option'))
             .find((element) => element.textContent?.trim() === label)!;
         return option.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -902,18 +911,56 @@ describe('CollectionPageComponent', () => {
         ]);
         const { fixture, host } = await renderAt('/collections/collection-1');
 
-        setCheckbox(fixture, enumOption(host, 'M'), true);
+        setCheckbox(fixture, enumOption(fixture, host, 'M'), true);
         expect(visibleRowNames(host)).toEqual(['Another', 'Dark Side']);
         expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M');
 
-        setCheckbox(fixture, enumOption(host, 'VG'), true);
+        setCheckbox(fixture, enumOption(fixture, host, 'VG'), true);
         expect(visibleRowNames(host)).toEqual(['Another', 'Dark Side', 'Wish']);
         expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M, VG');
 
-        setCheckbox(fixture, enumOption(host, 'VG'), false);
-        setCheckbox(fixture, enumOption(host, 'M'), false);
+        setCheckbox(fixture, enumOption(fixture, host, 'VG'), false);
+        setCheckbox(fixture, enumOption(fixture, host, 'M'), false);
         expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
         expect(visibleRowNames(host)).toHaveLength(4);
+    });
+
+    it('opens the enum filter in a floating panel outside the table and closes it with Escape', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'Wish', 'column-3': 'vg' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        const trigger = host.querySelector<HTMLButtonElement>('.enum-filter-trigger')!;
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+        expect(trigger.getAttribute('aria-label')).toBe('Filter Condition');
+        expect(host.querySelector('.enum-filter-panel')).toBeNull();
+
+        trigger.click();
+        fixture.detectChanges();
+
+        expect(trigger.getAttribute('aria-expanded')).toBe('true');
+        const panel = host.querySelector<HTMLElement>('.enum-filter-panel')!;
+        expect(panel.getAttribute('aria-label')).toBe('Filter Condition');
+        expect(host.querySelector('.collection-table .enum-filter-panel')).toBeNull();
+        expect(panel.querySelectorAll('.enum-filter-option')).toHaveLength(2);
+
+        setCheckbox(fixture, enumOption(fixture, host, 'M'), true);
+        expect(host.querySelector('.filter-chip-label')?.textContent).toContain('Condition: M');
+
+        host.querySelector<HTMLButtonElement>('.enum-filter-clear')!.click();
+        fixture.detectChanges();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(visibleRowNames(host)).toHaveLength(2);
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+
+        expect(host.querySelector('.enum-filter-panel')).toBeNull();
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
     });
 
     it('combines filters with AND, clears one chip, and clears all filters while keeping sort', async () => {
@@ -930,7 +977,7 @@ describe('CollectionPageComponent', () => {
         headerSortButton(host, 'Name').click();
         fixture.detectChanges();
         typeInto(fixture, filterInput(host, 'Name'), 'dark');
-        setCheckbox(fixture, enumOption(host, 'M'), true);
+        setCheckbox(fixture, enumOption(fixture, host, 'M'), true);
 
         expect(visibleRowNames(host)).toEqual(['Darker', 'Dark Side']);
         expect(host.querySelectorAll('.filter-chip')).toHaveLength(2);

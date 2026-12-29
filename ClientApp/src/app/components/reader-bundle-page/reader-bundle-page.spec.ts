@@ -243,7 +243,16 @@ describe('ReaderBundlePageComponent', () => {
         )!;
     }
 
-    function enumOption(host: HTMLElement, label: string): HTMLInputElement {
+    function enumOption(
+        fixture: ComponentFixture<TestReaderHostComponent>,
+        host: HTMLElement,
+        label: string,
+    ): HTMLInputElement {
+        const trigger = host.querySelector<HTMLButtonElement>('.enum-filter-trigger');
+        if (trigger?.getAttribute('aria-expanded') === 'false') {
+            trigger.click();
+            fixture.detectChanges();
+        }
         const option = Array.from(host.querySelectorAll<HTMLElement>('.enum-filter-option'))
             .find((element) => element.textContent?.trim() === label)!;
         return option.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -453,7 +462,7 @@ describe('ReaderBundlePageComponent', () => {
         expect(headerAt(host, 0).getAttribute('aria-sort')).toBe('descending');
 
         typeInto(fixture, filterInput(host, 'Name'), 'dark');
-        setCheckbox(fixture, enumOption(host, 'M'), true);
+        setCheckbox(fixture, enumOption(fixture, host, 'M'), true);
         expect(visibleRowNames(host)).toEqual(['Darker', 'Dark Side']);
         expect(host.querySelectorAll('.filter-chip')).toHaveLength(2);
 
