@@ -10,8 +10,8 @@ const cliPath = resolve(clientRoot, 'node_modules/@angular/cli/bin/ng.js');
 const outputRoot = mkdtempSync(join(tmpdir(), 'mycollections-build-config-'));
 const localUrl = 'http://127.0.0.1:54321';
 const localKey = 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH';
-const productionUrl = 'https://placeholder.supabase.co';
-const productionKey = 'sb_publishable_placeholder';
+const productionUrl = 'https://iycthwrskqadbqgzyzgv.supabase.co';
+const productionKey = 'sb_publishable_Nkz40RKOySYDxSqQ6XD3tQ_mfXSF2Tc';
 const localSignInCopy = 'local test account instead of Google';
 
 function collectBrowserAssets(directory) {
