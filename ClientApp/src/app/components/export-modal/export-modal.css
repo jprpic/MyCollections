@@ -1,0 +1,251 @@
+:host {
+    display: block;
+}
+
+.export-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(34, 30, 23, .42);
+    backdrop-filter: blur(3px);
+}
+
+.export-dialog {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: min(560px, 100%);
+    max-height: calc(100dvh - 40px);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 26px;
+    background: var(--surface);
+    box-shadow: var(--surface-shadow);
+    color: var(--text);
+}
+
+.export-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.export-header h2 {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 800;
+    letter-spacing: -.02em;
+    overflow-wrap: anywhere;
+}
+
+.close-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.close-button:hover:not(:disabled) {
+    background: var(--nav-hover);
+    color: var(--text);
+}
+
+.close-button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.export-status,
+.export-message,
+.export-hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: .9rem;
+    line-height: 1.45;
+}
+
+.export-body {
+    display: grid;
+    gap: 16px;
+    overflow-y: auto;
+    margin: 0 -4px;
+    padding: 0 4px;
+}
+
+.export-global-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.export-toggle-buttons {
+    display: inline-flex;
+    gap: 6px;
+}
+
+.export-toggle-buttons button {
+    min-height: 32px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0 12px;
+    background: var(--surface);
+    color: var(--text-muted);
+    font-size: .78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.export-toggle-buttons button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
+.export-toggle-buttons button:disabled {
+    opacity: .5;
+    cursor: default;
+}
+
+.export-section {
+    display: grid;
+    gap: 10px;
+    border: 1px solid var(--border-muted);
+    border-radius: 16px;
+    padding: 14px;
+}
+
+.export-section-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.export-section-title {
+    margin: 0;
+    flex: 1 1 auto;
+    font-size: 1rem;
+    font-weight: 800;
+    letter-spacing: -.01em;
+    overflow-wrap: anywhere;
+}
+
+.export-section-skipped {
+    border-radius: 999px;
+    padding: 3px 9px;
+    background: var(--danger-surface);
+    color: var(--danger);
+    font-size: .72rem;
+    font-weight: 700;
+}
+
+.export-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 6px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.export-column-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    color: var(--text);
+    font-size: .9rem;
+    cursor: pointer;
+}
+
+.export-column-label input {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+.export-column-label input:disabled {
+    cursor: default;
+}
+
+.export-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: .86rem;
+    font-weight: 600;
+}
+
+.export-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 20px;
+}
+
+.export-progress {
+    margin: 0 auto 0 0;
+    color: var(--text-muted);
+    font-size: .84rem;
+    font-weight: 600;
+}
+
+.export-cancel-button,
+.export-confirm-button {
+    min-height: 42px;
+    border-radius: 14px;
+    padding: 0 18px;
+    font-size: .88rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.export-cancel-button {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+}
+
+.export-cancel-button:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-strong);
+}
+
+.export-confirm-button {
+    border: 0;
+    background: var(--accent);
+    color: #fff;
+}
+
+.export-cancel-button:disabled,
+.export-confirm-button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .close-button,
+    .export-toggle-buttons button,
+    .export-cancel-button {
+        transition: none;
+    }
+}

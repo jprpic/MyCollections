@@ -13,7 +13,7 @@ People who keep collections — vinyl records first of all — end up maintainin
 - **Presets.** Creating a collection offers a "Start from" choice — Empty (just name) or Vinyls (Name, Artist, Condition, Year, with Condition as the standard record grading: M, NM, VG+, VG, G+, G, F, P). A preset only pre-fills columns; nothing is locked in.
 - **Guest mode.** No account needed to use the app. Collections, bundles, entries, sorting, and PDF export all work locally. Sign-in is only required for sync, setting something public, opening a shared link, and viewing a profile — and gets a "sign in required" prompt with sign in and cancel. What a guest built is claimed into the account on first sign in.
 - **Sharing.** A collection or a bundle can be made public and shared via a link. Sharing is read-only: a signed-in reader can sort and filter, and nothing else. Profiles are public to signed-in users, listing a display name and the public collections and bundles. Anything not visible to the viewer (private, deleted, or nonexistent) is a plain 404.
-- **PDF export.** Print CSS and the browser's own print dialog, no PDF library. It always exports the whole collection, and bundles print one page-broken section per collection, rendered in chunks so 10k-entry collections still print.
+- **PDF export.** A browser-generated PDF file downloaded from a column-selection modal (all columns checked by default, unchecked columns omitted, bundle sections with no selected column skipped), named `<name>_<yyyy-mm-dd>.pdf`. It always exports every entry regardless of filters, and bundles print one page-broken section per collection in tab order, formatted in chunks so 10k-entry collections still export.
 - **Offline-first.** Local data lives in IndexedDB and every action writes an outbox message before touching local data. Sync runs in the background per user. A manual Refresh data action in the menu catches up on changes made on another device, updating open screens in place without a reload or lost drafts.
 - **Limits.** 10k entries and 10 columns per collection, 10 collections per bundle, 10 bundles per user — configurable, read from one database config table, enforced with a clear message.
 
@@ -124,14 +124,15 @@ People who keep collections — vinyl records first of all — end up maintainin
 103. As a user, I want the Condition enum of the Vinyls preset to be the standard gradings M, NM, VG+, VG, G+, G, F, P, so that grades match what collectors see everywhere else.
 104. As a user, I want a preset's columns to be ordinary columns I can rename, reorder or delete, so that nothing about the preset is locked.
 105. As a user, I want to export one of my collections to PDF, so that I can print it or send it to someone who doesn't use the app.
-106. As a user, I want export to use my browser's print dialog, so that page size, orientation and paper come from what I already know.
-107. As a user, I want an export to include every entry, no matter my active sort or filters, so that a printed list is always complete.
-108. As a user, I want a collection's export to print its name and description at the top, so that the printed page identifies itself.
-109. As a user, I want a bundle's export to print a section per collection with a page break between them, so that each printed sheet is one list.
-110. As a user, I want a bundle's export to print the bundle name on top, so that the printed set has a title.
-111. As a user, I want a very large collection to print in chunks with visible progress, so that the browser stays usable while the print layout builds.
-112. As a user, I want the print layout to keep the table readable with up to ten columns, so that a wide collection still prints legibly.
-113. As a user, I want a bundle's export to include all of its collections, whatever their individual visibility, so that my own print is never filtered.
+106. As a user, I want export to download a PDF file named after the collection or bundle and the date, so that I can find it and open it right away without hunting in storage.
+107. As a user, I want an export to include every entry, no matter my active filters, so that the exported list is always complete.
+108. As a user, I want a collection's export to show its name and description at the top, so that the file identifies itself.
+109. As a user, I want a bundle's export to show a section per collection with a page break between them, so that each list starts on its own page.
+110. As a user, I want a bundle's export to show the bundle name on top, so that the exported set has a title.
+111. As a user, I want to choose which columns go into the export for each collection, so that I can leave out columns I don't need; a collection with no column selected is skipped.
+112. As a user, I want a wide collection to stay legible with up to ten columns, so that I can still export every column when I want to.
+113. As a user, I want a bundle's export to include all of its collections, whatever their individual visibility, so that my own export is never filtered.
+113a. As a user, I want a very large collection to export in chunks with visible progress, so that the browser stays usable while the export prepares.
 114. As a user, I want to make a collection public, so that I can share a link to it with someone.
 115. As a user, I want to make a bundle public, so that I can share every list in the group as one link.
 116. As a user, I want a collection's visibility to be independent of its bundle's visibility, so that a public bundle can point at a private list without exposing it.
@@ -182,7 +183,7 @@ People who keep collections — vinyl records first of all — end up maintainin
 161. As a screen reader user, I want modals and sheets to announce themselves and keep focus inside, so that I don't get lost behind them.
 162. As a keyboard user, I want to sort, filter, open rows, and use the definition modal with standard keys, so that nothing needs a pointer.
 163. As a mobile user, I want touch targets comfortably sized, so that editing rows is not a precision game.
-164. As a developer, I want the whole table view logic (comparators, filters, default sort, creation-time tiebreak) in pure helpers with explicit inputs, so that sorting rules live in one tested place and can also run in the print view.
+164. As a developer, I want the whole table view logic (comparators, filters, default sort, creation-time tiebreak) in pure helpers with explicit inputs, so that sorting rules live in one tested place and can also run in export.
 165. As a developer, I want the column and enum editing rules as pure helpers, so that reorder and delete rules (including the affected-entry count) are tested without a browser.
 166. As a developer, I want one local-first library service that every screen writes through, so that outbox-first writes have one owner.
 167. As a developer, I want the sync engine generalized from OurLife's Household engine for bundles, collections, columns, entries, cell values, and the profile, so that the outbox, idempotent create, and revision pull mechanics are not rewritten.
@@ -222,7 +223,7 @@ The spec and code use these terms, recorded in a `CONTEXT.md` glossary before co
 - **Limit** — one of the configurable caps in the limits table: entries per collection (10k), columns per collection (10), collections per bundle (10), bundles per user (10).
 - **Unsynced change** — a local write that has not been accepted by the server. Shown at collection level only once a sync attempt fails or the device is confirmed offline.
 - **Refresh data** — the menu action (and the resume/connectivity triggers behind it) that pulls remote changes and updates open screens in place.
-- **Print view** — the print-CSS layout that PDF export renders before calling the browser's print dialog.
+- **PDF export** — the downloaded PDF file for a collection or bundle, built from the column selection in the export modal.
 
 ### Stack and app shape
 
@@ -296,7 +297,6 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - `/` — **My collections**: the owner's collections and bundles (newest first by creation time), each entry showing its name and, for bundles, its member count; a "Create new..." action offering Collection or Bundle; a profile/account entry point in the menu.
 - `/collections/:collectionId` — **Collection view** (owner). Standalone collections render here; if the collection belongs to a bundle, this route redirects to the bundle route so the tabs are visible.
 - `/bundles/:bundleId` and `/bundles/:bundleId/collections/:collectionId` — **Bundle view** (owner) with the tab strip across the top; the first tab's route is the short form; switching tabs updates the URL; an unknown tab id falls back to the first tab.
-- `/collections/:collectionId/print` and `/bundles/:bundleId/print` — **Print view** (owner only).
 - `/profile` — own profile: display name editor and a link to the public profile.
 - `/u/:userId`, `/b/:bundleId` (+ an optional collection tab segment for `/b/:bundleId/collections/:collectionId`), `/c/:collectionId` — **Reader views** for signed-in users. Signed-out visitors get the sign-in gate with the requested URL as the return target.
 - `**` — a plain **Not found / 404** page. Any private, deleted, or nonexistent id resolves to this same page.
@@ -307,7 +307,7 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - **Bundle settings** (from the bundle view): name, description, visibility, share link when public, the member collection list with remove, and "Add collection" (new collection, or pick an existing standalone collection); delete bundle with a confirmation that states the collections stay.
 - **Row form**: a sheet on phones / a modal on wider screens, fields in column order with the type's input (text input, integer input, decimal input, enum select with a blank choice and values in order, date input, checkbox), Save, Cancel, and Delete (edit only, with a confirmation). Saves only changed cells; refuses a completely empty entry with a quiet message.
 - **Table**: sticky header, column headers as sort buttons exposing the current sort state, a small filter control on enum and text headers (multi-select popover; starts-with input), active-filter chips with a clear action, rows open the row form. **Cards**: first column value as the headline, the remaining non-empty values as label/value lines, same tap target.
-- **Print view**: renders the print layout in chunks (with visible "Preparing export…" progress), then calls `window.print()`, and offers a Back action. Print CSS hides the app chrome. The layout prints the collection name and description as the section heading, the bundle name as the title for a bundle export, and a forced page break between bundle sections. No custom running headers, footers, or page numbers are drawn — those stay with the browser's own print dialog.
+- **Export modal**: opened by Export on a collection or bundle; lists every column of each collection (all checked by default; for a bundle, one section per collection in tab order) with All/None controls and "Not included" on a section with no selected column. Export is disabled when no column is selected anywhere. On Export PDF it formats the selected columns and every entry in chunks (visible "Preparing export… x of y rows" progress, then "Creating PDF…") while dismissal is disabled, builds the PDF (title, optional description, one table per section with a page break before bundle sections after the first), downloads `<name>_<yyyy-mm-dd>.pdf`, and closes. A failure shows a quiet alert and keeps the selection. No custom running headers, footers, or page numbers are drawn.
 
 ### Sorting and filtering
 
@@ -320,10 +320,12 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 
 ### Export
 
-- `window.print()` with print CSS; no PDF library, no server-side generation, no file download.
+- The PDF is generated in the browser with `pdfmake` (lazy-loaded) and downloaded as a file; no server-side generation, no print view, no non-PDF format.
+- Export opens a column-selection modal: all columns checked by default, selection never remembered, unchecked columns omitted, a bundle section with no selected column skipped. The modal only reads local data.
+- The file name is `<collection or bundle name>_<yyyy-mm-dd>.pdf` (sanitized, `export` fallback).
 - Export always includes every entry in the collection regardless of active filters; the active sort column and direction, if any, are applied to the full data (the default sort otherwise).
 - A bundle export renders its collections in tab order, one section per collection, page-broken between sections, with the bundle name as the title; every collection in the bundle is included regardless of visibility.
-- Large collections render their rows into the print DOM in chunks across animation frames, showing progress, and only call `window.print()` once every row is in the DOM. Rows are never virtualized away during printing.
+- Large collections format their rows in chunks across animation frames, showing progress, and build the PDF only once every row is formatted. While generating, Close, Cancel, Escape, and the backdrop are inert; a failure keeps the modal open with the selection and downloads nothing.
 
 ### Limits
 
@@ -354,12 +356,13 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - **Scope and sync orchestration service**: resolves the active scope (guest or account), performs the guest claim, owns bounded `refreshData()`, exposes `refreshVersion` and sync state, and manages session restoration and the limits cache.
 - **Sign-in gate service**: `ensureSignedIn()` with the prompt; awaited by every gated action.
 - **Public library service**: reader-side selects for public collections, bundles, and profiles.
-- **Pages/components**: home, collection view (table + cards + header), bundle view (tabs), collection definition modal, bundle settings, row form, print view, own profile, reader views, 404 page, sign-in prompt, menu. Reused OurLife pieces: `AuthService`, `AppUpdateService`, URL building, the menu/account pattern.
+- **PDF export helpers**: a pure export helper (sort-only view state, column selection, chunked formatting, document assembly, file name), a pure PDF document definition builder, a download helper, and an injectable `PDF_EXPORTER` seam with a pdfmake implementation (the only module that imports the library) and a fake for tests.
+- **Pages/components**: home, collection view (table + cards + header), bundle view (tabs), collection definition modal, bundle settings, row form, export modal, own profile, reader views, 404 page, sign-in prompt, menu. Reused OurLife pieces: `AuthService`, `AppUpdateService`, URL building, the menu/account pattern.
 - **Supabase**: migrations for foundation tables and RLS, `app_limits`, the sync protocol functions and streams, public-read policies, and tombstone pruning; seed with local users and a small public/private fixture set; pgTAP tests alongside.
 
 ### Process and docs
 
-- Follow the OurLife documentation and process conventions: `CONTEXT.md` glossary (written before code), ADRs for the load-bearing decisions — dynamic-column schema and sync representation (including client-generated ids and deterministic cell ids), read-only public sharing and RLS, limits single source of truth, print-based export — design write-ups before implementation per ticket, and a `docs/local-test-environment.md` with seeded users and a browser smoke walkthrough per feature.
+- Follow the OurLife documentation and process conventions: `CONTEXT.md` glossary (written before code), ADRs for the load-bearing decisions — dynamic-column schema and sync representation (including client-generated ids and deterministic cell ids), read-only public sharing and RLS, limits single source of truth, browser-generated PDF export (superseding print-based export) — design write-ups before implementation per ticket, and a `docs/local-test-environment.md` with seeded users and a browser smoke walkthrough per feature.
 - The delivery approach is the same as OurLife: a keeper MVP first so the features can be used and judged hands-on, then follow-up tickets for anything deferred or reconsidered.
 
 ## Testing Decisions
@@ -369,9 +372,9 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - Seams, from lowest to highest:
   1. **Pure helper specs (Vitest)** — table sorting/filtering (every type's comparator, case-insensitivity, enum order, empty-values-last in both directions, creation-time tiebreak, AND filters, default sort), column/enum editing (reorder normalization, delete-with-affected-count, enum rename keeps ids, immutable type, last-column guard), value validation, limits checks, and presets. Prior art: OurLife's due-date grouping and calendar helper specs.
   2. **Sync engine spec (Vitest + `fake-indexeddb` + a fake RPC adapter)** — the highest client-side seam: outbox-first writes, create dependency ordering, retry with the same operation id, idempotent create ack, per-field patch ack, delete cascades, remote tombstone beating a pending patch, `dropped` responses retiring local pending writes, snapshot on cursor expiry, pending-field merge on pull, and the guest-scope claim re-keying entities into creates. Prior art: OurLife's `household-sync-engine.spec.ts`.
-  3. **Rendered page and component specs (TestBed + fake services)** — collection view (table vs cards layout, sort toggling, enum multi-select and text filters, empty and filtered-empty states, ephemeral reset on leave), collection definition modal (list → column form → back, add/reorder/delete, enum affected-count confirmation, type read-only, last-column guard), row form (typed inputs, empty-entry refusal, changed-only saves, delete), bundle view (tabs, URL updates, fallback), home (create flow, "Create new...", preset choice), the sign-in gate (prompt for a guest, cancel keeps position, sign in continues the action), reader views (read-only, sort/filter, tabs only public, no export), 404 for private/deleted/missing ids, and the print view's chunked render before print. Prior art: OurLife's todo page, detail, and calendar page specs.
+  3. **Rendered page and component specs (TestBed + fake services)** — collection view (table vs cards layout, sort toggling, enum multi-select and text filters, empty and filtered-empty states, ephemeral reset on leave), collection definition modal (list → column form → back, add/reorder/delete, enum affected-count confirmation, type read-only, last-column guard), row form (typed inputs, empty-entry refusal, changed-only saves, delete), bundle view (tabs, URL updates, fallback), home (create flow, "Create new...", preset choice), the sign-in gate (prompt for a guest, cancel keeps position, sign in continues the action), reader views (read-only, sort/filter, tabs only public, no export), 404 for private/deleted/missing ids, and the export modal's column selection, chunked formatting, download, and failure handling. Prior art: OurLife's todo page, detail, and calendar page specs.
   4. **Database specs (pgTAP against local Supabase)** — schema constraints, `app_limits` seed and enforcement on every limit-bearing create (entries per collection, columns per collection, collections per bundle, bundles per user), sync protocol create/patch/delete idempotency and payload-hash reuse rejection, validation of cell values against column types and enum membership, `dropped` responses for deleted targets, cascades, revision streams, and tombstone pruning. The security subset is the public-read proof: a signed-in non-owner can read public collections, bundles, their columns/entries/values, and profiles; cannot read a private collection or a private collection inside a public bundle; cannot read a deleted item; cannot read anything with the `anon` role (user tables); cannot write through tables or RPCs they do not own; `app_limits` is readable by `anon`. Prior art: OurLife's `household_sync.test.sql`, pruning tests, and the shared shopping list tests.
-  5. **Local browser smoke walkthrough** — a documented manual pass on the local stack per feature (past the guest sign-in gate, building a collection with every type, editing the definition, bundle tabs, PDF print, share link opened as a second signed-in user, 404 for private/removed, refresh catching up a second device), following OurLife's `local-test-environment.md` style.
+  5. **Local browser smoke walkthrough** — a documented manual pass on the local stack per feature (past the guest sign-in gate, building a collection with every type, editing the definition, bundle tabs, PDF export, share link opened as a second signed-in user, 404 for private/removed, refresh catching up a second device), following OurLife's `local-test-environment.md` style.
 - The `AppUpdateService`, service-worker update configuration, and build-config verification are reused from OurLife's patterns and covered by their existing unit specs and the build-config script.
 
 ## Out of Scope
@@ -379,7 +382,7 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - Collaborative editing, households, shared editing, invitations, or any non-owner write path.
 - Forking or copying someone else's collection, bundle, or entries.
 - Realtime subscriptions, push notifications, or live presence.
-- Any PDF library, generated PDF files, custom page numbers/running headers/footers, or server-side export.
+- Custom page numbers, running headers or footers, server-side export, or PDF/A, encryption, or interactive features.
 - Anonymous (signed-out) reading of share links, profiles, or any user data table.
 - Offline viewing of other users' public collections, bundles, or profiles.
 - Avatars, images, covers, comments, likes, or any social feature.
@@ -389,7 +392,7 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - Reordering bundle tabs; a collection in more than one bundle; nested bundles.
 - Localization; the interface and weekday/date conventions stay English.
 - Row-level sync markers (sync state is shown at collection level and in the menu).
-- Import/export formats other than print-to-PDF (no CSV, no JSON export).
+- Export formats other than PDF and imports (no CSV, no JSON export or import).
 
 ## Further Notes
 
@@ -397,7 +400,7 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
 - **Details the spec fills in beyond `app-spec.md`** (all recorded in Implementation Decisions above; easy to reverse before coding):
   - Empty values in the sort column come last in both directions.
   - An entry must have at least one non-empty cell to be saved.
-  - Export ignores filters but applies the current sort to the full data.
+  - Export ignores filters but applies the current sort to the full data; the export modal chooses columns per collection (a bundle section with no selected column is skipped) and the file is `<name>_<yyyy-mm-dd>.pdf`.
   - Bundle tabs are ordered by when collections were added; tab reordering is out of scope.
   - Deleting a bundle leaves its collections standalone.
   - Limits are enforced in the database and read by the client from `app_limits`, which is the one table readable by `anon` (no user data); client checks fail open until the first config read.
@@ -407,4 +410,4 @@ All syncable entities are owned by exactly one owner (the user id, or the guest 
   - Entities use client-generated UUIDs (simplifying OurLife's server-assigned ids) and cells use deterministic UUIDv5 ids of (entry, column).
   - Aggregated save actions (e.g. a row form save) write multiple outbox operations in one local transaction, keeping the "outbox message, then local mutation, then apply" shape per change.
 - **Prototype candidates** from the spec's still-open UI note: the collection definition modal and the preset dropdown. Build them as designed first; if they feel clumsy in the real app, run a UI `/prototype` with structurally different variants on the collection screen.
-- **Before coding**: write the `CONTEXT.md` glossary from the Domain vocabulary above, and the ADRs for dynamic-column sync representation, read-only public sharing and RLS, limits single source of truth, and print-based export. Then slice into tickets with design write-ups, following the OurLife workflow.
+- **Before coding**: write the `CONTEXT.md` glossary from the Domain vocabulary above, and the ADRs for dynamic-column sync representation, read-only public sharing and RLS, limits single source of truth, and browser-generated PDF export. Then slice into tickets with design write-ups, following the OurLife workflow.

@@ -30,11 +30,11 @@
                 <button type="button" class="edit-table-button" (click)="openDefinition()">
                     Edit collection
                 </button>
-                <a
+                <button
+                    type="button"
                     class="collection-export-button"
-                    [routerLink]="['/collections', view.collection.id, 'print']"
-                    [queryParams]="exportQueryParams()"
-                >Export</a>
+                    (click)="openExport()"
+                >Export</button>
                 <button type="button" class="add-entry-button" (click)="openAddEntry()">
                     Add entry
                 </button>
@@ -77,6 +77,13 @@
                 (deleted)="onDefinitionDeleted()"
                 (closed)="closeDefinition()"
             ></app-collection-definition-modal>
+        }
+
+        @if (exportOpen()) {
+            <app-export-modal
+                [target]="exportTarget()"
+                (closed)="closeExport()"
+            ></app-export-modal>
         }
     </section>
 }

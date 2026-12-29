@@ -129,6 +129,8 @@ Design: [Bundles and tabs](./bundles-and-tabs-implementation-design.md)
 
 ## Print view: collection and bundle export
 
+**Superseded:** the export behavior is replaced by [PDF export with column selection](./pdf-export-with-column-selection-implementation-design.md). This print-view ticket is kept as history.
+
 Design: [Print view: collection and bundle export](./print-view-collection-and-bundle-export-implementation-design.md)
 
 **Why:** A printable list is the point of a collection app for someone who doesn't use the app, and it must still work for a list of 10k entries.
@@ -368,3 +370,20 @@ Design: [Local test environment and smoke walkthrough](./local-test-environment-
 - [x] Local seed data includes users, public and private collections and bundles, and enum columns usable by the reader and 404 walkthroughs.
 - [x] `docs/local-test-environment.md` documents setup, seeded accounts and data, and the manual smoke walkthrough per feature.
 - [x] Every smoke step matches the shipped behaviour of the completed tickets.
+
+## PDF export with column selection
+
+Design: [PDF export with column selection](./pdf-export-with-column-selection-implementation-design.md)
+
+**Why:** The print dialog leaves the saved file outside the app, so export cannot open or locate its result, and the user has to hunt for it in storage. Export also needs to let the user choose which columns go into the file.
+
+**What to build:** Replace the print view with a browser-generated PDF file download. Export on a collection or bundle opens a modal listing every column of each collection (all checked by default; for a bundle, one section per collection in tab order) with All/None controls; unchecked columns are omitted and a bundle section with no checked column is skipped entirely. Confirming formats the selected columns and every entry (filters ignored, collection sort respected, bundle sections in tab order with a page break between collections) in chunks with visible progress, builds the PDF with a lazy-loaded library, and downloads `<name>_<yyyy-mm-dd>.pdf`; a failure keeps the modal open with the selection intact and downloads nothing. No server-side generation, no print route, no custom page numbers or running headers/footers.
+
+**Blocked by:** None — supersedes the print view ticket's export behavior
+
+- [x] Export on a collection or bundle opens the column-selection modal with every column checked, All/None controls, and Export disabled when no column is selected.
+- [x] Unchecked columns are omitted from the PDF; a bundle section with no selected columns is skipped.
+- [x] Export downloads `<name>_<yyyy-mm-dd>.pdf` and closes the modal; a failure keeps the modal open with the selection intact and downloads nothing.
+- [x] Export includes every entry regardless of filters, applies the collection's current or default sort, and a bundle export prints one page-broken section per collection in tab order whatever its visibility.
+- [x] Large collections are formatted in chunks with visible progress while dismissal is disabled; the print view, its routes, and print CSS are removed.
+- [x] Unit and rendered specs cover the pure export helpers, the PDF definition, the download helper, and the modal flows; the pdfmake chunk is lazy-loaded.

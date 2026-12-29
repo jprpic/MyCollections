@@ -48,9 +48,9 @@ _Avoid_: Group, folder, workbook
 The view a collection opens with: the first column by column order, ascending, with no filters. Sort and filter state is ephemeral and returns to the default whenever the user leaves the collection.
 _Avoid_: Saved view, persisted sort
 
-**Print view**:
-The print layout that renders a collection or a bundle for the browser's print dialog. Export always includes every entry regardless of the active filters. A collection prints under its current or default sort; a bundle prints one section per collection in tab order, each under its default sort.
-_Avoid_: PDF report, export file
+**PDF export**:
+The PDF file downloaded for a collection or a bundle. Export opens a column-selection modal (all columns checked; unchecked columns omitted; a bundle section with no selected column skipped), always includes every entry regardless of the active filters, and names the file `<name>_<yyyy-mm-dd>.pdf`. A collection exports under its current or default sort; a bundle exports one section per collection in tab order, each under its default sort.
+_Avoid_: Print view, print dialog, PDF report
 
 ## Ownership and Sharing
 

@@ -8,13 +8,12 @@ import {
     signal,
     untracked,
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
-
 import { CellValues, Collection, CollectionDetails, Column, EntryRow } from '../../models/library.model';
 import { SyncState } from '../../models/sync.model';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { orderColumns } from '../../utils/column-editing.utils';
+import { ExportTarget } from '../../utils/export.utils';
 import { limitReachedMessage } from '../../utils/limits.utils';
 import { describeSyncState } from '../../utils/sync-feedback.utils';
 import {
@@ -30,6 +29,7 @@ import {
 import { BackLinkComponent } from '../back-link/back-link';
 import { CollectionDefinitionModalComponent } from '../collection-definition-modal/collection-definition-modal';
 import { CollectionGridComponent } from '../collection-grid/collection-grid';
+import { ExportModalComponent } from '../export-modal/export-modal';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 import { RowFormComponent } from '../row-form/row-form';
 
@@ -48,12 +48,12 @@ interface CollectionRead {
     selector: 'app-collection-view',
     standalone: true,
     imports: [
-        RouterLink,
         BackLinkComponent,
         NotFoundPageComponent,
         RowFormComponent,
         CollectionDefinitionModalComponent,
         CollectionGridComponent,
+        ExportModalComponent,
     ],
     templateUrl: './collection-view.html',
     styleUrl: './collection-view.css',
@@ -72,6 +72,7 @@ export class CollectionViewComponent {
     protected readonly loadError = signal('');
     protected readonly rowForm = signal<RowFormState | null>(null);
     protected readonly definitionOpen = signal(false);
+    protected readonly exportOpen = signal(false);
     protected readonly formBusy = signal(false);
     protected readonly formError = signal('');
     protected readonly syncState = signal<SyncState>('synced');
@@ -82,15 +83,11 @@ export class CollectionViewComponent {
     }));
     protected readonly viewState = signal<TableViewState>(defaultViewState());
     protected readonly columns = computed(() => orderColumns(this.details()?.columns ?? []));
-    protected readonly exportQueryParams = computed(() => {
-        const sort = this.viewState().sort;
-        const params: Record<string, string> = {};
-        if (sort) {
-            params['sort'] = sort.columnId;
-            params['dir'] = sort.direction;
-        }
-        return params;
-    });
+    protected readonly exportTarget = computed<ExportTarget>(() => ({
+        kind: 'collection',
+        collectionId: this.details()?.collection.id ?? '',
+        sort: this.viewState().sort,
+    }));
     private loadGeneration = 0;
     private syncStatusGeneration = 0;
     private currentCollectionId = '';
@@ -104,6 +101,7 @@ export class CollectionViewComponent {
                 if (collectionId !== this.lastRequestedCollectionId) {
                     this.lastRequestedCollectionId = collectionId;
                     this.definitionOpen.set(false);
+                    this.exportOpen.set(false);
                 }
                 this.viewState.set(defaultViewState());
                 this.applySyncState('synced');
@@ -151,6 +149,16 @@ export class CollectionViewComponent {
         this.definitionOpen.set(false);
     }
 
+    protected openExport(): void {
+        this.closeRowFormImmediately();
+        this.definitionOpen.set(false);
+        this.exportOpen.set(true);
+    }
+
+    protected closeExport(): void {
+        this.exportOpen.set(false);
+    }
+
     protected onDefinitionDeleted(): void {
         this.definitionOpen.set(false);
         this.deleted.emit();
@@ -166,6 +174,7 @@ export class CollectionViewComponent {
             if (collectionId !== this.currentCollectionId) return;
             if (!read.details) {
                 this.definitionOpen.set(false);
+                this.exportOpen.set(false);
                 this.details.set(null);
                 this.entries.set([]);
                 this.notFound.set(true);
@@ -350,6 +359,7 @@ export class CollectionViewComponent {
                 this.details.set(null);
                 this.entries.set([]);
                 this.definitionOpen.set(false);
+                this.exportOpen.set(false);
                 this.closeRowFormImmediately();
                 this.notFound.set(true);
                 return;
@@ -372,6 +382,7 @@ export class CollectionViewComponent {
             if (collectionId !== this.collectionId()) return;
             if (!read.details) {
                 this.definitionOpen.set(false);
+                this.exportOpen.set(false);
                 return;
             }
             this.currentCollectionId = collectionId;
@@ -407,6 +418,7 @@ export class CollectionViewComponent {
                 this.details.set(null);
                 this.entries.set([]);
                 this.definitionOpen.set(false);
+                this.exportOpen.set(false);
                 this.notFound.set(true);
                 return;
             }

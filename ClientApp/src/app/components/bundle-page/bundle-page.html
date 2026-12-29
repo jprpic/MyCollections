@@ -19,10 +19,11 @@
                     class="bundle-settings-button"
                     (click)="openSettings()"
                 >Bundle settings</button>
-                <a
+                <button
+                    type="button"
                     class="bundle-export-button"
-                    [routerLink]="['/bundles', view.bundle.id, 'print']"
-                >Export</a>
+                    (click)="openExport()"
+                >Export</button>
             </div>
         </header>
 
@@ -57,6 +58,13 @@
                 (deleted)="onBundleDeleted()"
                 (closed)="closeSettings()"
             ></app-bundle-settings>
+        }
+
+        @if (exportOpen()) {
+            <app-export-modal
+                [target]="exportTarget()"
+                (closed)="closeExport()"
+            ></app-export-modal>
         }
     </section>
 }

@@ -1,13 +1,15 @@
-import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { BundleDetails } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
+import { ExportTarget } from '../../utils/export.utils';
 import { BackLinkComponent } from '../back-link/back-link';
 import { BundleSettingsComponent } from '../bundle-settings/bundle-settings';
 import { CollectionViewComponent } from '../collection-view/collection-view';
+import { ExportModalComponent } from '../export-modal/export-modal';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 
 @Component({
@@ -19,6 +21,7 @@ import { NotFoundPageComponent } from '../not-found-page/not-found-page';
         NotFoundPageComponent,
         CollectionViewComponent,
         BundleSettingsComponent,
+        ExportModalComponent,
     ],
     templateUrl: './bundle-page.html',
     styleUrl: './bundle-page.css',
@@ -34,6 +37,11 @@ export class BundlePageComponent {
     protected readonly notFound = signal(false);
     protected readonly loadError = signal('');
     protected readonly settingsOpen = signal(false);
+    protected readonly exportOpen = signal(false);
+    protected readonly exportTarget = computed<ExportTarget>(() => ({
+        kind: 'bundle',
+        bundleId: this.details()?.bundle.id ?? '',
+    }));
     private loadGeneration = 0;
     private currentBundleId = '';
     private lastOwnerId: string;
@@ -83,8 +91,18 @@ export class BundlePageComponent {
         this.settingsOpen.set(false);
     }
 
+    protected openExport(): void {
+        this.settingsOpen.set(false);
+        this.exportOpen.set(true);
+    }
+
+    protected closeExport(): void {
+        this.exportOpen.set(false);
+    }
+
     protected onBundleDeleted(): void {
         this.settingsOpen.set(false);
+        this.exportOpen.set(false);
         void this.router.navigate(['/']);
     }
 
@@ -108,6 +126,7 @@ export class BundlePageComponent {
                 this.details.set(null);
                 this.activeId.set(null);
                 this.settingsOpen.set(false);
+                this.exportOpen.set(false);
                 this.notFound.set(true);
                 return;
             }
@@ -120,6 +139,7 @@ export class BundlePageComponent {
             this.details.set(null);
             this.activeId.set(null);
             this.settingsOpen.set(false);
+            this.exportOpen.set(false);
             this.loadError.set('Could not load this bundle.');
         }
     }
@@ -150,6 +170,7 @@ export class BundlePageComponent {
                 this.details.set(null);
                 this.activeId.set(null);
                 this.settingsOpen.set(false);
+                this.exportOpen.set(false);
                 return;
             }
             this.details.set(details);

@@ -181,12 +181,12 @@ The reset replaces disposable local data. Use two browser profiles (or two brows
 6. In **Bundle settings** remove a member with **Remove**; confirm it becomes standalone on the home screen and its tab disappears. Confirm **Add collection** no longer offers a collection that is already in the bundle.
 7. Choose **Delete bundle**, confirm the warning **Delete this bundle? Its collections will stay as standalone collections.** and **Keep bundle** / **Delete bundle**. Deleting returns home with the bundle's collections still present as standalone collections.
 
-### 5. PDF print
+### 5. PDF export
 
-1. Open a collection with entries and apply a non-default sort and a filter. Choose **Export**. Confirm the print view opens at `/collections/<id>/print`, shows **Preparing export… x of y rows** while it renders, and calls the browser's print dialog only after every row is in the document. The printed layout includes every entry regardless of the active filter and uses the active (or default) sort. The collection name and description head the page.
-2. In the print dialog choose a PDF printer or **Save as PDF** and confirm a PDF can be previewed/downloaded by the browser. There is no app-generated file, PDF library, custom page number, or running header/footer. Cancel or close the dialog and confirm the print view's **Back** link returns to the collection.
-3. Open a bundle, choose **Export**, and confirm `/bundles/<id>/print` heads with the bundle name and renders one section per member collection in tab order, including private members, with a page break between sections. Cancel or close the print dialog and confirm **Back** returns to the bundle.
-4. Confirm print CSS hides the app chrome in the print preview, and that a collection with up to ten columns still prints a legible table.
+1. Open a collection with entries and apply a non-default sort and a filter. Choose **Export**. Confirm the column-selection modal opens with every column checked, All/None controls, and **Export PDF**. Uncheck a column and confirm the unchecked column is omitted from the downloaded PDF. Confirm **Export PDF** is disabled when no column is selected.
+2. With at least one column checked, choose **Export PDF**. Confirm the modal shows **Preparing export… x of y rows** and then **Creating PDF…**, downloads `<collection name>_<yyyy-mm-dd>.pdf`, and closes. Open the file and confirm it includes every entry regardless of the active filter, uses the active (or default) sort, and shows the collection name and description at the top.
+3. Open a bundle, choose **Export**, and confirm the modal lists one section per member collection in tab order, including private members. Uncheck every column in one section and confirm it shows **Not included** and is left out of the downloaded PDF. Export and confirm the PDF heads with the bundle name, has a section per included collection in tab order, and has a page break between sections.
+4. Confirm **Cancel**, **Escape**, and the close button dismiss the modal without downloading anything; while a PDF is being generated they do nothing. Reader views still offer no **Export**.
 
 ### 6. Share link opened as a second signed-in user
 

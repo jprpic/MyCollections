@@ -2,7 +2,7 @@ import '@angular/compiler';
 import { Component, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router, RouterOutlet } from '@angular/router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
     AddCollectionToBundleResult,
@@ -22,9 +22,10 @@ import {
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { PDF_EXPORTER } from '../../services/pdf-exporter';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { SyncState } from '../../models/sync.model';
-import { PrintViewComponent } from '../print-view/print-view';
+import { ExportDocument } from '../../utils/export.utils';
 import { BundlePageComponent } from './bundle-page';
 
 @Component({
@@ -41,6 +42,24 @@ class TestHomeRouteComponent {}
     template: '<router-outlet></router-outlet>',
 })
 class TestHostComponent {}
+
+function setupDownloadStubs(): void {
+    Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        value: vi.fn(() => 'blob:export'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        value: vi.fn(),
+    });
+    const originalClick = HTMLAnchorElement.prototype.click;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+    ) {
+        if (this.download) return;
+        originalClick.call(this);
+    });
+}
 
 function member(id: string, name: string, position: number): Collection {
     return {
@@ -135,6 +154,7 @@ describe('BundlePageComponent', () => {
     let currentMembers: Collection[];
     let detailsById: Map<string, CollectionDetails>;
     let entriesById: Map<string, EntryRow[]>;
+    let exporter: { generate: ReturnType<typeof vi.fn<(document: ExportDocument) => Promise<Blob>>> };
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -226,21 +246,15 @@ describe('BundlePageComponent', () => {
         syncVersion = signal(0);
         offline = signal(false);
         refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
+        exporter = {
+            generate: vi.fn(async () => new Blob(['pdf'], { type: 'application/pdf' })),
+        };
+        setupDownloadStubs();
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
                 provideRouter([
                     { path: '', component: TestHomeRouteComponent },
-                    {
-                        path: 'collections/:collectionId/print',
-                        component: PrintViewComponent,
-                        data: { printTarget: 'collection' },
-                    },
-                    {
-                        path: 'bundles/:bundleId/print',
-                        component: PrintViewComponent,
-                        data: { printTarget: 'bundle' },
-                    },
                     {
                         path: 'bundles/:bundleId/collections/:collectionId',
                         component: BundlePageComponent,
@@ -260,12 +274,18 @@ describe('BundlePageComponent', () => {
                     },
                 },
                 { provide: LayoutService, useValue: { isWide } },
+                { provide: PDF_EXPORTER, useValue: exporter },
                 {
                     provide: SignInGateService,
                     useValue: { ensureSignedIn: vi.fn(async () => 'signed-in' as const) },
                 },
             ],
         }).compileComponents();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     async function settle(fixture: ComponentFixture<TestHostComponent>): Promise<void> {
@@ -662,35 +682,60 @@ describe('BundlePageComponent', () => {
         expect(host.querySelector('.test-home-route')).not.toBeNull();
     });
 
-    it('offers an Export link to the bundle print view with no query params', async () => {
-        const { host } = await renderAt('/bundles/bundle-1');
+    it('opens the export modal from the bundle Export with one section per collection in tab order', async () => {
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1');
 
-        expect(
-            host.querySelector<HTMLAnchorElement>('.bundle-export-button')!.getAttribute('href'),
-        ).toBe('/bundles/bundle-1/print');
+        host.querySelector<HTMLButtonElement>('.bundle-export-button')!.click();
+        await settle(fixture);
+
+        expect(router.url).toBe('/bundles/bundle-1');
+        expect(host.querySelector('app-export-modal .export-dialog')).not.toBeNull();
+        const titles = Array.from(host.querySelectorAll('app-export-modal .export-section-title'))
+            .map((title) => title.textContent?.trim());
+        expect(titles).toEqual(['Vinyls', 'Wishlist', 'Favourites']);
+        expect(host.querySelector('app-export-modal .export-all-columns')).not.toBeNull();
     });
 
-    it('offers the active collection its own Export link with the tab sort params', async () => {
+    it('opens a single-collection export modal from a tab Export with the tab sort', async () => {
         isWide.set(true);
-        entriesById.set('collection-1', [
-            entryRow('collection-1', 'entry-1', 'Beta'),
-            entryRow('collection-1', 'entry-2', 'Alpha'),
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+            frames.push(callback);
+            return frames.length;
+        });
+        entriesById.set('collection-2', [
+            entryRow('collection-2', 'entry-1', 'Beta'),
+            entryRow('collection-2', 'entry-2', 'Alpha'),
         ]);
-        const { fixture, host } = await renderAt('/bundles/bundle-1/collections/collection-2');
-        const collectionExportHref = () => host.querySelector<HTMLAnchorElement>(
-            '.collection-export-button',
-        )!.getAttribute('href');
-
-        expect(collectionExportHref()).toBe('/collections/collection-2/print');
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1/collections/collection-2');
 
         headerSortButton(host, 'Name').click();
         fixture.detectChanges();
 
-        expect(collectionExportHref())
-            .toBe('/collections/collection-2/print?sort=column-name-collection-2&dir=desc');
-        expect(
-            host.querySelector<HTMLAnchorElement>('.bundle-export-button')!.getAttribute('href'),
-        ).toBe('/bundles/bundle-1/print');
+        host.querySelector<HTMLButtonElement>('.collection-export-button')!.click();
+        await settle(fixture);
+
+        expect(router.url).toBe('/bundles/bundle-1/collections/collection-2');
+        const titles = Array.from(host.querySelectorAll('app-export-modal .export-section-title'))
+            .map((title) => title.textContent?.trim());
+        expect(titles).toEqual(['Wishlist']);
+
+        host.querySelector<HTMLButtonElement>('.export-confirm-button')!.click();
+        await settle(fixture);
+        while (frames.length > 0) {
+            const callbacks = frames.splice(0);
+            for (const callback of callbacks) callback(0);
+            await settle(fixture);
+        }
+        await settle(fixture);
+
+        expect(exporter.generate).toHaveBeenCalledTimes(1);
+        const exported = exporter.generate.mock.calls[0][0];
+        expect(exported.kind).toBe('collection');
+        expect(exported.title).toBe('Wishlist');
+        expect(exported.sections[0].columns.map((column) => column.label))
+            .toEqual(['Name', 'Artist']);
+        expect(exported.sections[0].rows.map((row) => row.cells[0])).toEqual(['Beta', 'Alpha']);
     });
 
     it('updates tabs and the active collection in place when a refresh settles', async () => {

@@ -50,10 +50,10 @@ Sorting/filtering resolved:
 
 Collections should have a name and description.
 Collections must be exportable in pdf format.
-- export is print CSS + window.print(), no pdf engine
-- export always exports the full data, not the current sorted/filtered view
-- in a bundle pdf there's a forced page break between collections. A simple header/footer with collection name (and bundle name) is enough
-- big collections (up to 10k rows) still have to export, so the print layout is rendered in chunks to keep the browser responsive
+- export downloads a pdf file generated in the browser; the export button opens a column selection modal (all columns checked by default, collections with no selected columns are skipped)
+- export always exports every entry, not just the filtered view; a collection export applies the current sort
+- in a bundle pdf there's a forced page break between collections. A simple header with collection name (and bundle name) is enough; the file is named `<name>_<yyyy-mm-dd>.pdf`
+- big collections (up to 10k rows) still have to export, so rows are formatted in chunks to keep the browser responsive
 
 Limits:
 - 10k entries per collection and 10 columns, configurable, no hardcoded values
@@ -108,7 +108,7 @@ When a guest signs in, their local data is claimed into that account and starts 
 - wide screens: table with sticky header, clickable header for sort, filter controls on enum and text columns
 - phones: a dynamic-column table is a disaster, so rows show up as cards (short summary of the row) and the same row form does the editing. Same collection, just a different layout
 - no special name column: the card headline is just the first column in column order, so deleting the name column doesn't break anything
-- no grid library. Angular has no grid built in. Material table is not a grid and doesn't fit the widget look, AG Grid is huge, TanStack Table is headless but we'd still write our own cells, row form, print layout and card view. Sorting/filtering 10k rows in memory is nothing. A small hand-rolled table component is the simplest thing that works. It's a free app, no paid libraries anyway
+- no grid library. Angular has no grid built in. Material table is not a grid and doesn't fit the widget look, AG Grid is huge, TanStack Table is headless but we'd still write our own cells, row form, export layout and card view. Sorting/filtering 10k rows in memory is nothing. A small hand-rolled table component is the simplest thing that works. It's a free app, no paid libraries anyway
 - presets: collection definitions that pre-fill the columns, nothing more, no lock in. Vinyls preset is Name (text), Artist (text), Condition (enum), Year (number), Notes (text). Condition is the standard record grading: M, NM, VG+, VG, G+, G, F, P (confirmed)
 - presets are surfaced in the create collection form as a small "Start from" dropdown - Empty (just name) is the default, Vinyls is the other option. Not a separate preset browser, boomers don't need to learn the word preset. Only vinyls for now, more later if it works
 - if neither the preset dropdown nor the collection definition modal feels right in the real app, both are good UI /prototype candidates

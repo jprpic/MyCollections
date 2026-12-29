@@ -1,0 +1,156 @@
+<div class="export-backdrop" (click)="onBackdropClick($event)">
+    <section
+        class="export-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-title"
+    >
+        <header class="export-header">
+            <h2 id="export-title">
+                @if (documentTitle()) {
+                    Export {{ documentTitle() }}
+                } @else {
+                    Export
+                }
+            </h2>
+            <button
+                type="button"
+                class="close-button"
+                aria-label="Close"
+                [disabled]="generating()"
+                (click)="close()"
+            >&times;</button>
+        </header>
+
+        @if (phase() === 'loading') {
+            <p class="export-status" role="status">Loading…</p>
+        } @else if (phase() === 'missing') {
+            <p class="export-message">{{ missingMessage() }}</p>
+            <div class="export-actions">
+                <button type="button" class="export-cancel-button" (click)="close()">Close</button>
+            </div>
+        } @else if (phase() === 'failed') {
+            <p class="export-message" role="alert">{{ loadErrorMessage() }}</p>
+            <div class="export-actions">
+                <button type="button" class="export-cancel-button" (click)="close()">Close</button>
+            </div>
+        } @else if (sources().length === 0) {
+            <p class="export-message">This bundle has no collections to export.</p>
+            <div class="export-actions">
+                <button type="button" class="export-cancel-button" (click)="close()">Close</button>
+            </div>
+        } @else {
+            <div class="export-body">
+                @if (target().kind === 'bundle' && sources().length > 1) {
+                    <div class="export-global-toggle">
+                        <span class="export-hint">Choose the columns to include.</span>
+                        <div class="export-toggle-buttons">
+                            <button
+                                type="button"
+                                class="export-all-columns"
+                                [disabled]="generating()"
+                                (click)="selectAllColumns()"
+                            >All</button>
+                            <button
+                                type="button"
+                                class="export-none-columns"
+                                [disabled]="generating()"
+                                (click)="clearAllColumns()"
+                            >None</button>
+                        </div>
+                    </div>
+                }
+
+                @for (source of sources(); track source.collectionId) {
+                    <section
+                        class="export-section"
+                        [attr.data-collection-id]="source.collectionId"
+                    >
+                        <div class="export-section-header">
+                            <h3 class="export-section-title">{{ source.title }}</h3>
+                            <div class="export-toggle-buttons">
+                                <button
+                                    type="button"
+                                    class="export-section-all"
+                                    [attr.aria-label]="'Select all columns for ' + source.title"
+                                    [disabled]="generating()"
+                                    (click)="selectSectionColumns(source.collectionId)"
+                                >All</button>
+                                <button
+                                    type="button"
+                                    class="export-section-none"
+                                    [attr.aria-label]="'Clear all columns for ' + source.title"
+                                    [disabled]="generating()"
+                                    (click)="clearSectionColumns(source.collectionId)"
+                                >None</button>
+                            </div>
+                            @if (sectionSkipped(source)) {
+                                <span class="export-section-skipped">Not included</span>
+                            }
+                        </div>
+                        <ul class="export-columns">
+                            @for (column of source.columns; track column.id) {
+                                <li class="export-column">
+                                    <label
+                                        class="export-column-label"
+                                        [attr.for]="columnInputId(source.collectionId, column.id)"
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            [id]="columnInputId(source.collectionId, column.id)"
+                                            [checked]="isSelected(source.collectionId, column.id)"
+                                            [disabled]="generating()"
+                                            (change)="toggleColumn(source.collectionId, column.id)"
+                                        >
+                                        <span>{{ column.label }}</span>
+                                    </label>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (included().length === 0) {
+                    <p class="export-hint export-empty-selection">
+                        Select at least one column to export.
+                    </p>
+                }
+                @if (errorMessage(); as message) {
+                    <p class="export-error" role="alert">{{ message }}</p>
+                }
+            </div>
+
+            <div class="export-actions">
+                @if (phase() === 'pdf') {
+                    <p class="export-progress" role="status">Creating PDF…</p>
+                } @else if (progress(); as p) {
+                    <p class="export-progress" role="status">
+                        {{
+                            p.total > 0
+                                ? 'Preparing export… ' + p.rendered + ' of ' + p.total + ' rows'
+                                : 'Preparing export…'
+                        }}
+                    </p>
+                }
+                <button
+                    type="button"
+                    class="export-cancel-button"
+                    [disabled]="generating()"
+                    (click)="close()"
+                >Cancel</button>
+                <button
+                    type="button"
+                    class="export-confirm-button"
+                    [disabled]="!canExport()"
+                    (click)="exportPdf()"
+                >
+                    {{
+                        phase() === 'pdf'
+                            ? 'Creating PDF…'
+                            : (phase() === 'rows' ? 'Preparing export…' : 'Export PDF')
+                    }}
+                </button>
+            </div>
+        }
+    </section>
+</div>

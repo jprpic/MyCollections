@@ -18,11 +18,12 @@ import {
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { PDF_EXPORTER } from '../../services/pdf-exporter';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { buildAppUrl } from '../../utils/app-url.utils';
+import { ExportDocument } from '../../utils/export.utils';
 import { SyncState } from '../../models/sync.model';
 import { BundlePageComponent } from '../bundle-page/bundle-page';
-import { PrintViewComponent } from '../print-view/print-view';
 import { CollectionPageComponent } from './collection-page';
 
 @Component({
@@ -39,6 +40,24 @@ class TestHomeRouteComponent {}
     template: '<router-outlet></router-outlet>',
 })
 class TestHostComponent {}
+
+function setupDownloadStubs(): void {
+    Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        value: vi.fn(() => 'blob:export'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        value: vi.fn(),
+    });
+    const originalClick = HTMLAnchorElement.prototype.click;
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+    ) {
+        if (this.download) return;
+        originalClick.call(this);
+    });
+}
 
 const nameColumn: Column = {
     id: 'column-1',
@@ -118,6 +137,7 @@ describe('CollectionPageComponent', () => {
     let offline: WritableSignal<boolean>;
     let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
     let ensureSignedIn: ReturnType<typeof vi.fn>;
+    let exporter: { generate: ReturnType<typeof vi.fn<(document: ExportDocument) => Promise<Blob>>> };
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -151,22 +171,16 @@ describe('CollectionPageComponent', () => {
         offline = signal(false);
         refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
         ensureSignedIn = vi.fn(async () => 'signed-in' as const);
+        exporter = {
+            generate: vi.fn(async () => new Blob(['pdf'], { type: 'application/pdf' })),
+        };
+        setupDownloadStubs();
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
                 provideRouter([
                     { path: '', component: TestHomeRouteComponent },
-                    {
-                        path: 'collections/:collectionId/print',
-                        component: PrintViewComponent,
-                        data: { printTarget: 'collection' },
-                    },
                     { path: 'collections/:collectionId', component: CollectionPageComponent },
-                    {
-                        path: 'bundles/:bundleId/print',
-                        component: PrintViewComponent,
-                        data: { printTarget: 'bundle' },
-                    },
                     {
                         path: 'bundles/:bundleId/collections/:collectionId',
                         component: BundlePageComponent,
@@ -189,6 +203,7 @@ describe('CollectionPageComponent', () => {
                         refreshData,
                     },
                 },
+                { provide: PDF_EXPORTER, useValue: exporter },
                 { provide: SignInGateService, useValue: { ensureSignedIn } },
             ],
         }).compileComponents();
@@ -1444,43 +1459,13 @@ describe('CollectionPageComponent', () => {
         expect(host.querySelector('.back-link')).not.toBeNull();
     });
 
-    it('offers an Export link with the current sort as query params and no filter data', async () => {
-        isWide.set(true);
-        library.getCollection.mockResolvedValue(collectionDetails());
-        library.listEntries.mockResolvedValue([
-            entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
-            entryRow('entry-2', { 'column-1': 'Alpha', 'column-2': 'Amy' }),
-        ]);
-        const { fixture, host } = await renderAt('/collections/collection-1');
-        const exportHref = () =>
-            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href');
-
-        expect(exportHref()).toBe('/collections/collection-1/print');
-
-        headerSortButton(host, 'Artist').click();
-        fixture.detectChanges();
-        expect(exportHref()).toBe('/collections/collection-1/print?sort=column-2&dir=asc');
-
-        headerSortButton(host, 'Artist').click();
-        fixture.detectChanges();
-        expect(exportHref()).toBe('/collections/collection-1/print?sort=column-2&dir=desc');
-
-        typeInto(fixture, filterInput(host, 'Name'), 'Al');
-        fixture.detectChanges();
-        const filteredHref = exportHref()!;
-        expect(filteredHref).toBe('/collections/collection-1/print?sort=column-2&dir=desc');
-        expect(filteredHref).not.toContain('filter');
-    });
-
-    it('opens the print view from Export with filters dropped and the sorted full list', async () => {
+    it('opens the export modal from Export and exports the sorted full list without the filter', async () => {
         isWide.set(true);
         const frames: FrameRequestCallback[] = [];
         vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
             frames.push(callback);
             return frames.length;
         });
-        const printSpy = vi.fn();
-        vi.stubGlobal('print', printSpy);
         library.getCollection.mockResolvedValue(collectionDetails());
         library.listEntries.mockResolvedValue([
             entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
@@ -1491,32 +1476,43 @@ describe('CollectionPageComponent', () => {
 
         headerSortButton(host, 'Artist').click();
         fixture.detectChanges();
+        headerSortButton(host, 'Artist').click();
+        fixture.detectChanges();
         typeInto(fixture, filterInput(host, 'Name'), 'Al');
         fixture.detectChanges();
         expect(visibleRowNames(host)).toEqual(['Alpha']);
 
-        host.querySelector<HTMLAnchorElement>('.collection-export-button')!.click();
+        host.querySelector<HTMLButtonElement>('.collection-export-button')!.click();
         await settle(fixture);
 
-        expect(router.url).toContain('/collections/collection-1/print');
-        expect(router.url).toContain('sort=column-2');
-        expect(router.url).toContain('dir=asc');
-        expect(host.querySelector('.print-title')?.textContent).toContain('Vinyls');
-        const rows = Array.from(host.querySelectorAll('.print-table tbody tr.print-row'));
-        expect(rows).toHaveLength(3);
-        expect(rows.map((row) => row.querySelector('td')?.textContent?.trim()))
-            .toEqual(['Alpha', 'Gamma', 'Beta']);
-        expect(printSpy).not.toHaveBeenCalled();
+        expect(router.url).toBe('/collections/collection-1');
+        expect(host.querySelector('app-export-modal .export-dialog')).not.toBeNull();
+        const columns = Array.from(
+            host.querySelectorAll('app-export-modal .export-column-label'),
+        ).map((label) => label.textContent?.trim());
+        expect(columns).toEqual(['Name', 'Artist']);
 
+        host.querySelector<HTMLButtonElement>('.export-confirm-button')!.click();
+        await settle(fixture);
         while (frames.length > 0) {
             const callbacks = frames.splice(0);
             for (const callback of callbacks) callback(0);
             await settle(fixture);
         }
-        expect(printSpy).toHaveBeenCalledTimes(1);
+        await settle(fixture);
+
+        expect(exporter.generate).toHaveBeenCalledTimes(1);
+        const exported = exporter.generate.mock.calls[0][0];
+        expect(exported.kind).toBe('collection');
+        expect(exported.title).toBe('Vinyls');
+        expect(exported.sections[0].columns.map((column) => column.label))
+            .toEqual(['Name', 'Artist']);
+        expect(exported.sections[0].rows.map((row) => row.cells[0]))
+            .toEqual(['Beta', 'Gamma', 'Alpha']);
+        expect(host.querySelector('app-export-modal')).toBeNull();
     });
 
-    it('drops the sort query params from Export after deleting the sorted column', async () => {
+    it('opens the export modal with the remaining columns after deleting the sorted column', async () => {
         isWide.set(true);
         const initialDetails = collectionDetails();
         const updatedDetails: CollectionDetails = {
@@ -1525,16 +1521,13 @@ describe('CollectionPageComponent', () => {
         };
         library.getCollection
             .mockResolvedValueOnce(initialDetails)
-            .mockResolvedValueOnce(updatedDetails);
+            .mockResolvedValue(updatedDetails);
         library.listEntries.mockResolvedValue([]);
         library.deleteColumn.mockResolvedValue({ status: 'deleted' });
         const { fixture, host } = await renderAt('/collections/collection-1');
 
         headerSortButton(host, 'Artist').click();
         fixture.detectChanges();
-        expect(
-            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href'),
-        ).toBe('/collections/collection-1/print?sort=column-2&dir=asc');
 
         host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
         fixture.detectChanges();
@@ -1554,9 +1547,14 @@ describe('CollectionPageComponent', () => {
 
         expect(library.deleteColumn).toHaveBeenCalledWith('column-2');
         expect(library.getCollection).toHaveBeenCalledTimes(2);
-        expect(
-            host.querySelector<HTMLAnchorElement>('.collection-export-button')!.getAttribute('href'),
-        ).toBe('/collections/collection-1/print');
+
+        isWide.set(true);
+        host.querySelector<HTMLButtonElement>('.collection-export-button')!.click();
+        await settle(fixture);
+        const columns = Array.from(
+            host.querySelectorAll('app-export-modal .export-column-label'),
+        ).map((label) => label.textContent?.trim());
+        expect(columns).toEqual(['Name']);
     });
 
     it('updates entries and details in place when a refresh settles without a loading flash', async () => {

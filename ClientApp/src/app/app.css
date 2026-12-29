@@ -73,14 +73,3 @@
         font-size: .95rem;
     }
 }
-
-@media print {
-    .app-header {
-        display: none;
-    }
-
-    .app-shell {
-        max-width: none;
-        padding: 0;
-    }
-}
