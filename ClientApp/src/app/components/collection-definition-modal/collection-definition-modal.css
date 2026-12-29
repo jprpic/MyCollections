@@ -92,7 +92,8 @@
 }
 
 .form-field input,
-.form-field textarea {
+.form-field textarea,
+.form-field select {
     box-sizing: border-box;
     width: 100%;
     min-height: 46px;
@@ -108,7 +109,8 @@
 }
 
 .form-field input:focus,
-.form-field textarea:focus {
+.form-field textarea:focus,
+.form-field select:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-soft);
     outline: none;
@@ -145,6 +147,64 @@
 
 .save-details-button:hover:not(:disabled) {
     background: var(--accent-strong);
+}
+
+.share-link-panel {
+    display: grid;
+    gap: 8px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    background: var(--surface-raised);
+}
+
+.share-link-hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: .84rem;
+    line-height: 1.45;
+}
+
+.share-link-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.share-link-input {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 8px 12px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: .86rem;
+}
+
+.copy-link-button {
+    min-height: 40px;
+    border: 0;
+    border-radius: 12px;
+    padding: 0 16px;
+    background: var(--ink);
+    color: var(--text-on-action);
+    font-size: .84rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.copy-link-button:hover:not(:disabled) {
+    background: var(--ink-hover);
+}
+
+.copy-error {
+    margin: 0;
+    color: var(--danger);
+    font-size: .84rem;
+    line-height: 1.4;
 }
 
 .section-title {
@@ -362,7 +422,8 @@ button:disabled {
 
 @media (prefers-reduced-motion: reduce) {
     .form-field input,
-    .form-field textarea {
+    .form-field textarea,
+    .form-field select {
         transition: none;
     }
 }

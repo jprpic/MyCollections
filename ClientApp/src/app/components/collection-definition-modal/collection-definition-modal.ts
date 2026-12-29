@@ -12,6 +12,7 @@ import {
 
 import {
     Collection,
+    CollectionVisibility,
     Column,
     ColumnDataType,
     CreateColumnResult,
@@ -19,6 +20,8 @@ import {
     UpdateColumnResult,
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { SignInGateService } from '../../services/sign-in-gate.service';
+import { buildAppUrl } from '../../utils/app-url.utils';
 import { canDeleteColumn, columnTypeLabel, orderColumns } from '../../utils/column-editing.utils';
 import { limitReachedMessage } from '../../utils/limits.utils';
 import { ColumnFormComponent, ColumnFormValue } from '../column-form/column-form';
@@ -40,16 +43,20 @@ export class CollectionDefinitionModalComponent implements OnInit {
     readonly closed = output<void>();
 
     private readonly library = inject(LibraryService);
+    private readonly gate = inject(SignInGateService);
     private readonly columnForm = viewChild(ColumnFormComponent);
 
     protected readonly view = signal<'list' | 'column'>('list');
     protected readonly editingColumn = signal<Column | null>(null);
     protected readonly orderedColumns = computed(() => orderColumns(this.columns()));
     protected readonly canDeleteColumns = computed(() => canDeleteColumn(this.orderedColumns()));
+    protected readonly shareLink = computed(() => buildAppUrl(`/c/${this.collection().id}`));
 
     protected readonly nameDraft = signal('');
     protected readonly descriptionDraft = signal('');
     protected readonly nameError = signal('');
+    protected readonly visibilityDraft = signal<CollectionVisibility>('private');
+    protected readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
     protected readonly confirmingCollectionDelete = signal(false);
     protected readonly confirmingColumnDeleteId = signal<string | null>(null);
     protected readonly busy = signal(false);
@@ -59,6 +66,11 @@ export class CollectionDefinitionModalComponent implements OnInit {
         const collection = this.collection();
         this.nameDraft.set(collection.name);
         this.descriptionDraft.set(collection.description ?? '');
+        this.visibilityDraft.set(collection.visibility);
+    }
+
+    protected onVisibilityChange(value: string): void {
+        this.visibilityDraft.set(value === 'public' ? 'public' : 'private');
     }
 
     protected typeLabel(dataType: ColumnDataType): string {
@@ -109,14 +121,33 @@ export class CollectionDefinitionModalComponent implements OnInit {
         }
         this.nameError.set('');
         await this.runBusy('Could not save the collection details. Please try again.', async () => {
+            const visibility = this.visibilityDraft();
+            if (visibility === 'public' && this.collection().visibility !== 'public') {
+                const outcome = await this.gate.ensureSignedIn('make this collection public');
+                if (outcome !== 'signed-in') return true;
+            }
             const result = await this.library.updateCollection(this.collection().id, {
                 name,
                 description: this.descriptionDraft().trim() || null,
+                visibility,
             });
             if (result.status !== 'saved') return false;
+            this.copyState.set('idle');
             this.changed.emit();
             return true;
         });
+    }
+
+    protected async copyShareLink(): Promise<void> {
+        try {
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                throw new Error('Clipboard unavailable');
+            }
+            await navigator.clipboard.writeText(this.shareLink());
+            this.copyState.set('copied');
+        } catch {
+            this.copyState.set('failed');
+        }
     }
 
     protected async saveColumn(values: ColumnFormValue): Promise<void> {

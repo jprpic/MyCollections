@@ -43,6 +43,21 @@
                                 (input)="onDescriptionInput($any($event.target).value)"
                             ></textarea>
                         </label>
+                        <label class="form-field" for="definition-visibility">
+                            Visibility
+                            <select
+                                id="definition-visibility"
+                                [disabled]="busy()"
+                                (change)="onVisibilityChange($any($event.target).value)"
+                            >
+                                <option value="private" [selected]="visibilityDraft() === 'private'">
+                                    Private
+                                </option>
+                                <option value="public" [selected]="visibilityDraft() === 'public'">
+                                    Public
+                                </option>
+                            </select>
+                        </label>
                     </div>
                     @if (nameError(); as message) {
                         <p id="definition-name-error" class="field-message" role="status">{{ message }}</p>
@@ -53,6 +68,34 @@
                         </button>
                     </div>
                 </form>
+
+                @if (collection().visibility === 'public') {
+                    <section class="share-link-panel" aria-labelledby="share-link-heading">
+                        <h3 id="share-link-heading" class="section-title">Share link</h3>
+                        <p class="share-link-hint">
+                            Anyone with this link who signs in can view this collection read-only.
+                        </p>
+                        <div class="share-link-row">
+                            <input
+                                id="definition-share-link"
+                                class="share-link-input"
+                                type="text"
+                                readonly
+                                aria-label="Share link"
+                                [value]="shareLink()"
+                            >
+                            <button
+                                type="button"
+                                class="copy-link-button"
+                                [disabled]="busy()"
+                                (click)="copyShareLink()"
+                            >{{ copyState() === 'copied' ? 'Copied' : 'Copy link' }}</button>
+                        </div>
+                        @if (copyState() === 'failed') {
+                            <p class="copy-error" role="alert">Could not copy the link.</p>
+                        }
+                    </section>
+                }
 
                 <section class="columns-section" aria-labelledby="columns-heading">
                     <h3 id="columns-heading" class="section-title">Columns</h3>

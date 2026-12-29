@@ -12,40 +12,29 @@ import { RouterLink } from '@angular/router';
 
 import { CellValues, Collection, CollectionDetails, Column, EntryRow } from '../../models/library.model';
 import { SyncState } from '../../models/sync.model';
-import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { orderColumns } from '../../utils/column-editing.utils';
-import { formatCellValue } from '../../utils/entry-values.utils';
 import { limitReachedMessage } from '../../utils/limits.utils';
 import { describeSyncState } from '../../utils/sync-feedback.utils';
 import {
-    SortDirection,
     TableViewState,
-    activeFilterChips,
-    applyTableView,
     clearAllFilters,
     clearFilter,
     defaultViewState,
     reconcileViewState,
-    resolveSort,
     setTextFilter,
     toggleEnumFilterValue,
     toggleSort,
 } from '../../utils/table-view.utils';
 import { CollectionDefinitionModalComponent } from '../collection-definition-modal/collection-definition-modal';
+import { CollectionGridComponent } from '../collection-grid/collection-grid';
 import { NotFoundPageComponent } from '../not-found-page/not-found-page';
 import { RowFormComponent } from '../row-form/row-form';
 
 interface RowFormState {
     mode: 'create' | 'edit';
     row: EntryRow | null;
-}
-
-interface CardLine {
-    columnId: string;
-    label: string;
-    value: string;
 }
 
 interface CollectionRead {
@@ -57,7 +46,13 @@ interface CollectionRead {
 @Component({
     selector: 'app-collection-view',
     standalone: true,
-    imports: [RouterLink, NotFoundPageComponent, RowFormComponent, CollectionDefinitionModalComponent],
+    imports: [
+        RouterLink,
+        NotFoundPageComponent,
+        RowFormComponent,
+        CollectionDefinitionModalComponent,
+        CollectionGridComponent,
+    ],
     templateUrl: './collection-view.html',
     styleUrl: './collection-view.css',
 })
@@ -67,7 +62,6 @@ export class CollectionViewComponent {
     readonly loaded = output<Collection>();
     readonly deleted = output<void>();
 
-    protected readonly layout = inject(LayoutService);
     private readonly library = inject(LibraryService);
     private readonly ownerScope = inject(OwnerScopeService);
     protected readonly details = signal<CollectionDetails | null>(null);
@@ -86,15 +80,6 @@ export class CollectionViewComponent {
     }));
     protected readonly viewState = signal<TableViewState>(defaultViewState());
     protected readonly columns = computed(() => orderColumns(this.details()?.columns ?? []));
-    protected readonly effectiveSort = computed(() =>
-        resolveSort(this.columns(), this.viewState()),
-    );
-    protected readonly visibleEntries = computed(() =>
-        applyTableView(this.columns(), this.entries(), this.viewState()),
-    );
-    protected readonly filterChips = computed(() =>
-        activeFilterChips(this.columns(), this.viewState()),
-    );
     protected readonly exportQueryParams = computed(() => {
         const sort = this.viewState().sort;
         const params: Record<string, string> = {};
@@ -104,25 +89,24 @@ export class CollectionViewComponent {
         }
         return params;
     });
-    protected readonly filteredEmpty = computed(() =>
-        this.entries().length > 0
-        && this.visibleEntries().length === 0
-        && this.filterChips().length > 0,
-    );
     private loadGeneration = 0;
     private syncStatusGeneration = 0;
     private currentCollectionId = '';
+    private lastRequestedCollectionId = '';
 
     constructor() {
         effect(() => {
             this.ownerScope.activeOwnerId();
             const collectionId = this.collectionId();
             untracked(() => {
+                if (collectionId !== this.lastRequestedCollectionId) {
+                    this.lastRequestedCollectionId = collectionId;
+                    this.definitionOpen.set(false);
+                }
                 this.viewState.set(defaultViewState());
                 this.applySyncState('synced');
                 this.retryingSync.set(false);
                 this.closeRowFormImmediately();
-                this.definitionOpen.set(false);
                 void this.load(collectionId);
             });
         });
@@ -154,11 +138,6 @@ export class CollectionViewComponent {
         this.formError.set('');
         this.formBusy.set(false);
         this.rowForm.set({ mode: 'edit', row });
-    }
-
-    protected openFromButton(event: Event, row: EntryRow): void {
-        event.stopPropagation();
-        this.openEditEntry(row);
     }
 
     protected openDefinition(): void {
@@ -219,26 +198,6 @@ export class CollectionViewComponent {
         this.viewState.update((state) => clearAllFilters(state));
     }
 
-    protected ariaSort(column: Column): 'ascending' | 'descending' | 'none' {
-        const direction = this.sortDirection(column);
-        return direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none';
-    }
-
-    protected sortDirection(column: Column): SortDirection | null {
-        const sort = this.effectiveSort();
-        return sort && sort.columnId === column.id ? sort.direction : null;
-    }
-
-    protected textFilterValue(columnId: string): string {
-        const filter = this.viewState().filters[columnId];
-        return filter && filter.kind === 'text' ? filter.startsWith : '';
-    }
-
-    protected isEnumValueSelected(columnId: string, valueId: string): boolean {
-        const filter = this.viewState().filters[columnId];
-        return !!filter && filter.kind === 'enum' && filter.valueIds.includes(valueId);
-    }
-
     protected cancelRowForm(): void {
         if (this.formBusy()) return;
         this.rowForm.set(null);
@@ -294,27 +253,6 @@ export class CollectionViewComponent {
         this.rowForm.set(null);
         await this.refreshEntries();
         this.formBusy.set(false);
-    }
-
-    protected cellText(column: Column, row: EntryRow): string {
-        return formatCellValue(column, row.values[column.id]);
-    }
-
-    protected headline(columns: Column[], row: EntryRow): string {
-        const first = columns[0];
-        return first ? formatCellValue(first, row.values[first.id]) : '';
-    }
-
-    protected cardLines(columns: Column[], row: EntryRow): CardLine[] {
-        const lines: CardLine[] = [];
-        for (let index = 1; index < columns.length; index++) {
-            const column = columns[index];
-            const value = formatCellValue(column, row.values[column.id]);
-            if (value !== '') {
-                lines.push({ columnId: column.id, label: column.label, value });
-            }
-        }
-        return lines;
     }
 
     protected async retrySync(): Promise<void> {
@@ -430,7 +368,10 @@ export class CollectionViewComponent {
             const read = await this.readCollection(collectionId, generation);
             if (!read) return;
             if (collectionId !== this.collectionId()) return;
-            if (!read.details) return;
+            if (!read.details) {
+                this.definitionOpen.set(false);
+                return;
+            }
             this.currentCollectionId = collectionId;
             this.notFound.set(false);
             this.details.set(read.details);
@@ -438,6 +379,7 @@ export class CollectionViewComponent {
             this.applySyncState(read.status);
             this.viewState.set(reconcileViewState(read.details.columns, this.viewState()));
         } catch {
+            this.definitionOpen.set(false);
             // Stay on the not-found page when the silent re-read fails.
         }
     }
@@ -462,6 +404,7 @@ export class CollectionViewComponent {
                 this.currentCollectionId = '';
                 this.details.set(null);
                 this.entries.set([]);
+                this.definitionOpen.set(false);
                 this.notFound.set(true);
                 return;
             }
@@ -475,6 +418,7 @@ export class CollectionViewComponent {
             this.currentCollectionId = '';
             this.details.set(null);
             this.entries.set([]);
+            this.definitionOpen.set(false);
             this.loadError.set('Could not load this collection.');
         }
     }

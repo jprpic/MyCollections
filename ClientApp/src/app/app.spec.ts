@@ -12,6 +12,7 @@ import { AuthService } from './services/auth.service';
 import { LayoutService } from './services/layout.service';
 import { LibraryService } from './services/library.service';
 import { OwnerScopeService } from './services/owner-scope.service';
+import { PublicLibraryService } from './services/public-library.service';
 import { SignInGateRequest, SignInGateService } from './services/sign-in-gate.service';
 
 describe('App', () => {
@@ -42,6 +43,10 @@ describe('App', () => {
             providers: [
                 provideRouter(routes),
                 { provide: LibraryService, useValue: library },
+                {
+                    provide: PublicLibraryService,
+                    useValue: { getPublicCollection: vi.fn(async () => null) },
+                },
                 { provide: AppUpdateService, useValue: updates },
                 { provide: LayoutService, useValue: { isWide: signal(false) } },
                 {
@@ -160,5 +165,18 @@ describe('App', () => {
         const host = fixture.nativeElement as HTMLElement;
         expect(host.querySelector('#not-found-title')?.textContent).toContain('Not found');
         expect(host.querySelector('.not-found-link')).not.toBeNull();
+    });
+
+    it('routes /c/:collectionId to the reader collection page', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/c/collection-1');
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('app-reader-collection-page')).not.toBeNull();
     });
 });

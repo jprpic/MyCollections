@@ -1,0 +1,84 @@
+:host {
+    display: block;
+}
+
+.reader-page {
+    display: grid;
+    gap: 20px;
+}
+
+.reader-header {
+    display: grid;
+    gap: 8px;
+}
+
+.reader-collection-name {
+    margin: 0;
+    font-size: clamp(1.9rem, 6vw, 2.6rem);
+    font-weight: 800;
+    line-height: 1.05;
+    letter-spacing: -.035em;
+}
+
+.reader-description {
+    margin: 0;
+    max-width: 62ch;
+    color: var(--text-muted);
+    font-size: .97rem;
+    line-height: 1.55;
+}
+
+.reader-owner {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: .88rem;
+    font-weight: 650;
+}
+
+.reader-loading {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: .93rem;
+}
+
+.reader-signed-out,
+.reader-error {
+    display: grid;
+    justify-items: start;
+    gap: 12px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 24px;
+    background: var(--surface);
+    box-shadow: var(--card-shadow);
+}
+
+.reader-signed-out-message,
+.reader-error-message {
+    margin: 0;
+    font-size: .95rem;
+    line-height: 1.5;
+}
+
+.reader-error-message {
+    color: var(--danger);
+    font-weight: 600;
+}
+
+.reader-sign-in-button,
+.reader-retry-button {
+    min-height: 42px;
+    border: 0;
+    border-radius: 999px;
+    padding: 0 20px;
+    background: var(--ink);
+    color: var(--text-on-action);
+    font-size: .86rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.reader-sign-in-button:hover,
+.reader-retry-button:hover {
+    background: var(--ink-hover);
+}

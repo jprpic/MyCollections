@@ -299,12 +299,12 @@ Design: [Share a collection with a signed-in reader](./share-a-collection-with-a
 
 **Blocked by:** Sync edits and deletes; Sort and filter collections
 
-- [ ] The collection definition modal edits visibility (guest gated) and shows the share link with a copy action when public.
-- [ ] Public-read RLS lets a signed-in non-owner read a public collection with its columns, entries, and values, and read no private collection; no `anon` role reads any user data table; non-owners cannot write.
-- [ ] `/c/:collectionId` shows name, description, and owner display name, read-only, with the reader's own ephemeral sort/filter and no editing or export.
-- [ ] A signed-out visitor gets the sign-in gate and lands on the share link after signing in.
-- [ ] A private, deleted, or missing collection shows the same 404 page.
-- [ ] Database security tests and rendered reader-view tests cover the above.
+- [x] The collection definition modal edits visibility (guest gated) and shows the share link with a copy action when public.
+- [x] Public-read RLS lets a signed-in non-owner read a public collection with its columns, entries, and values, and read no private collection; no `anon` role reads any user data table; non-owners cannot write.
+- [x] `/c/:collectionId` shows name, description, and owner display name, read-only, with the reader's own ephemeral sort/filter and no editing or export.
+- [x] A signed-out visitor gets the sign-in gate and lands on the share link after signing in.
+- [x] A private, deleted, or missing collection shows the same 404 page.
+- [x] Database security tests and rendered reader-view tests cover the above.
 
 ## Share a bundle with a signed-in reader
 

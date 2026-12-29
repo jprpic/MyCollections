@@ -18,6 +18,8 @@ import {
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { SignInGateService } from '../../services/sign-in-gate.service';
+import { buildAppUrl } from '../../utils/app-url.utils';
 import { SyncState } from '../../models/sync.model';
 import { BundlePageComponent } from '../bundle-page/bundle-page';
 import { PrintViewComponent } from '../print-view/print-view';
@@ -115,6 +117,7 @@ describe('CollectionPageComponent', () => {
     let syncVersion: WritableSignal<number>;
     let offline: WritableSignal<boolean>;
     let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
+    let ensureSignedIn: ReturnType<typeof vi.fn>;
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -147,6 +150,7 @@ describe('CollectionPageComponent', () => {
         syncVersion = signal(0);
         offline = signal(false);
         refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
+        ensureSignedIn = vi.fn(async () => 'signed-in' as const);
         await TestBed.configureTestingModule({
             imports: [TestHostComponent],
             providers: [
@@ -185,6 +189,7 @@ describe('CollectionPageComponent', () => {
                         refreshData,
                     },
                 },
+                { provide: SignInGateService, useValue: { ensureSignedIn } },
             ],
         }).compileComponents();
     });
@@ -578,6 +583,7 @@ describe('CollectionPageComponent', () => {
         expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
             name: 'Records',
             description: 'Records I own',
+            visibility: 'private',
         });
         expect(library.getCollection).toHaveBeenCalledTimes(2);
         expect(library.listEntries).toHaveBeenCalledTimes(2);
@@ -1120,7 +1126,7 @@ describe('CollectionPageComponent', () => {
         expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('none');
     });
 
-    it('closes an open row form and definition modal when the active owner scope changes', async () => {
+    it('keeps the definition modal open across an owner scope change while the collection resolves and closes the row form', async () => {
         library.getCollection.mockResolvedValue(collectionDetails());
         const { fixture, host } = await renderAt('/collections/collection-1');
 
@@ -1131,8 +1137,11 @@ describe('CollectionPageComponent', () => {
         ownerId.set('account-a');
         fixture.detectChanges();
         await settle(fixture);
-        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(library.getCollection).toHaveBeenCalledTimes(2);
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
 
+        host.querySelector<HTMLButtonElement>('.close-button')!.click();
+        fixture.detectChanges();
         host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
         fixture.detectChanges();
         expect(host.querySelector('app-row-form')).not.toBeNull();
@@ -1141,6 +1150,61 @@ describe('CollectionPageComponent', () => {
         fixture.detectChanges();
         await settle(fixture);
         expect(host.querySelector('app-row-form')).toBeNull();
+    });
+
+    it('closes the definition modal when the collection does not resolve in the new owner scope', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+
+        library.getCollection.mockResolvedValue(null);
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(host.querySelector('app-not-found-page')).not.toBeNull();
+    });
+
+    it('shows the share-link panel after making the collection public from the definition modal', async () => {
+        const privateDetails = collectionDetails();
+        const publicDetails: CollectionDetails = {
+            ...privateDetails,
+            collection: { ...privateDetails.collection, visibility: 'public' },
+        };
+        library.getCollection
+            .mockResolvedValueOnce(privateDetails)
+            .mockResolvedValueOnce(publicDetails);
+        library.updateCollection.mockResolvedValue({
+            status: 'saved',
+            collection: publicDetails.collection,
+        });
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#definition-visibility')!, 'public');
+        host.querySelector('.collection-details-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this collection public');
+        expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
+            name: 'Vinyls',
+            description: 'Records I own',
+            visibility: 'public',
+        });
+        const panel = host.querySelector('app-collection-definition-modal .share-link-panel');
+        expect(panel).not.toBeNull();
+        expect(
+            host.querySelector<HTMLInputElement>(
+                'app-collection-definition-modal #definition-share-link',
+            )!.value,
+        ).toBe(buildAppUrl('/c/collection-1'));
     });
 
     it('renders sorted and filtered entries as phone cards and shows chips and filtered-empty across layouts', async () => {

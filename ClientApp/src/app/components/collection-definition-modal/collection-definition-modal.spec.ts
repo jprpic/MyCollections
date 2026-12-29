@@ -1,9 +1,11 @@
 import '@angular/compiler';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Collection, Column, EntryRow } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { SignInGateService } from '../../services/sign-in-gate.service';
+import { buildAppUrl } from '../../utils/app-url.utils';
 import { CollectionDefinitionModalComponent } from './collection-definition-modal';
 
 function collection(overrides: Partial<Collection> = {}): Collection {
@@ -50,9 +52,11 @@ describe('CollectionDefinitionModalComponent', () => {
         deleteColumn: ReturnType<typeof vi.fn>;
         reorderColumn: ReturnType<typeof vi.fn>;
     };
+    let ensureSignedIn: ReturnType<typeof vi.fn>;
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
+        ensureSignedIn = vi.fn(async () => 'signed-in' as const);
         library = {
             updateCollection: vi.fn(async () => ({ status: 'saved', collection: collection() })),
             deleteCollection: vi.fn(async () => ({ status: 'deleted' })),
@@ -69,8 +73,15 @@ describe('CollectionDefinitionModalComponent', () => {
         };
         await TestBed.configureTestingModule({
             imports: [CollectionDefinitionModalComponent],
-            providers: [{ provide: LibraryService, useValue: library }],
+            providers: [
+                { provide: LibraryService, useValue: library },
+                { provide: SignInGateService, useValue: { ensureSignedIn } },
+            ],
         }).compileComponents();
+    });
+
+    afterEach(() => {
+        Reflect.deleteProperty(navigator, 'clipboard');
     });
 
     async function renderModal(options: {
@@ -169,6 +180,7 @@ describe('CollectionDefinitionModalComponent', () => {
         expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
             name: 'Records',
             description: null,
+            visibility: 'private',
         });
         expect(changed).toHaveBeenCalledTimes(1);
     });
@@ -184,6 +196,148 @@ describe('CollectionDefinitionModalComponent', () => {
         expect(changed).not.toHaveBeenCalled();
         expect(host.querySelector('#definition-name-error')?.textContent)
             .toBe('Give the collection a name.');
+    });
+
+    it('initializes the visibility select and saves the chosen visibility', async () => {
+        const { fixture, host, changed } = await renderModal();
+        const select = host.querySelector<HTMLSelectElement>('#definition-visibility')!;
+
+        expect(select.value).toBe('private');
+        typeInto(fixture, select, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this collection public');
+        expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
+            name: 'Vinyls',
+            description: 'Records I own',
+            visibility: 'public',
+        });
+        expect(changed).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not gate a signed-in public collection saved back to private', async () => {
+        const { fixture, host } = await renderModal({
+            details: collection({ visibility: 'public' }),
+        });
+        const select = host.querySelector<HTMLSelectElement>('#definition-visibility')!;
+
+        expect(select.value).toBe('public');
+        typeInto(fixture, select, 'private');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).not.toHaveBeenCalled();
+        expect(library.updateCollection).toHaveBeenCalledWith('collection-1', {
+            name: 'Vinyls',
+            description: 'Records I own',
+            visibility: 'private',
+        });
+    });
+
+    it('keeps the modal open with drafts and writes nothing when the gate is cancelled', async () => {
+        ensureSignedIn.mockResolvedValueOnce('cancelled');
+        const { fixture, host, changed } = await renderModal();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#definition-name')!, 'Records');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#definition-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this collection public');
+        expect(library.updateCollection).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#definition-name')!.value).toBe('Records');
+        expect(host.querySelector<HTMLSelectElement>('#definition-visibility')!.value).toBe('public');
+        expect(host.querySelector('.definition-error')).toBeNull();
+    });
+
+    it('writes nothing in place when the gate redirects to Google', async () => {
+        ensureSignedIn.mockResolvedValueOnce('redirected');
+        const { fixture, host, changed } = await renderModal();
+
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#definition-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this collection public');
+        expect(library.updateCollection).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+    });
+
+    it('shows the name error without gating or writing when the name is blank and Public is selected', async () => {
+        const { fixture, host, changed } = await renderModal();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#definition-name')!, '   ');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#definition-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).not.toHaveBeenCalled();
+        expect(library.updateCollection).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+        expect(host.querySelector('#definition-name-error')?.textContent)
+            .toBe('Give the collection a name.');
+    });
+
+    it('renders the share-link panel only when the saved collection is public', async () => {
+        const privateRender = await renderModal();
+        expect(privateRender.host.querySelector('.share-link-panel')).toBeNull();
+
+        const publicRender = await renderModal({
+            details: collection({ visibility: 'public' }),
+        });
+        const input = publicRender.host.querySelector<HTMLInputElement>('#definition-share-link')!;
+        expect(input.value).toBe(buildAppUrl('/c/collection-1'));
+        expect(input.value.endsWith('/c/collection-1')).toBe(true);
+        expect(input.readOnly).toBe(true);
+    });
+
+    it('copies the share link to the clipboard and shows Copied', async () => {
+        const writeText = vi.fn(async (_text: string) => undefined);
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText },
+        });
+        const { fixture, host } = await renderModal({
+            details: collection({ visibility: 'public' }),
+        });
+        const button = host.querySelector<HTMLButtonElement>('.copy-link-button')!;
+
+        expect(button.textContent?.trim()).toBe('Copy link');
+        button.click();
+        await settle(fixture);
+
+        expect(writeText).toHaveBeenCalledWith(buildAppUrl('/c/collection-1'));
+        expect(button.textContent?.trim()).toBe('Copied');
+        expect(host.querySelector('.copy-error')).toBeNull();
+    });
+
+    it('keeps the share link selectable and shows a quiet alert when copying fails', async () => {
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+                writeText: vi.fn(async () => {
+                    throw new Error('denied');
+                }),
+            },
+        });
+        const { fixture, host } = await renderModal({
+            details: collection({ visibility: 'public' }),
+        });
+
+        host.querySelector<HTMLButtonElement>('.copy-link-button')!.click();
+        await settle(fixture);
+
+        const alert = host.querySelector('.copy-error');
+        expect(alert?.getAttribute('role')).toBe('alert');
+        expect(alert?.textContent).toContain('Could not copy the link.');
+        const input = host.querySelector<HTMLInputElement>('#definition-share-link')!;
+        expect(input.value).toBe(buildAppUrl('/c/collection-1'));
+        expect(input.readOnly).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('.copy-link-button')?.textContent?.trim())
+            .toBe('Copy link');
     });
 
     it('opens the prefilled column form with a read-only type and returns to the list with the back arrow', async () => {

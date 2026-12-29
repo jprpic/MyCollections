@@ -8,6 +8,7 @@ import {
     CellValues,
     Collection,
     CollectionDetails,
+    CollectionVisibility,
     Column,
     ColumnCreateDataType,
     ColumnDataType,
@@ -704,6 +705,8 @@ export class LibraryService {
         const description = (input.description ?? '').trim() || null;
         const currentName = asString(record.fields['name']);
         const currentDescription = asNullableString(record.fields['description']);
+        const currentVisibility: CollectionVisibility =
+            record.fields['visibility'] === 'public' ? 'public' : 'private';
         const updatedFields = { ...record.fields };
         const patches: EntityPatch[] = [];
 
@@ -718,6 +721,15 @@ export class LibraryService {
                 id: collectionId,
                 field: 'description',
                 value: description,
+            });
+        }
+        if (input.visibility !== undefined && input.visibility !== currentVisibility) {
+            updatedFields['visibility'] = input.visibility;
+            patches.push({
+                entityType: 'collection',
+                id: collectionId,
+                field: 'visibility',
+                value: input.visibility,
             });
         }
 

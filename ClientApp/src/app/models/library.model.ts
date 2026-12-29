@@ -150,6 +150,7 @@ export type DeleteEntryResult =
 export interface UpdateCollectionInput {
     name: string;
     description?: string | null;
+    visibility?: CollectionVisibility;
 }
 
 export type UpdateCollectionResult =

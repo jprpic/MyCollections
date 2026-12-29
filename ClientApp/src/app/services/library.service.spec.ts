@@ -905,6 +905,57 @@ describe('LibraryService collection and column editing', () => {
         expect(descriptionPatch).toMatchObject({ value: null, version: 2 });
     });
 
+    it('updateCollection patches visibility only when it changes and skips no-ops', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await createValidCollection(library, 'Vinyls');
+        const collectionId = created.collection.id;
+
+        const madePublic = await library.updateCollection(collectionId, {
+            name: 'Vinyls',
+            description: null,
+            visibility: 'public',
+        });
+        expect(madePublic.status).toBe('saved');
+        if (madePublic.status !== 'saved') return;
+        expect(madePublic.collection.visibility).toBe('public');
+        expect((await repository.getLive(GUEST_OWNER_ID, 'collection', collectionId))?.fields['visibility'])
+            .toBe('public');
+
+        const outboxAfterPublic = await repository.listOutbox(GUEST_OWNER_ID);
+        const visibilityPatches = outboxAfterPublic.filter((operation) =>
+            operation.entityType === 'collection'
+            && operation.kind === 'patch'
+            && operation.field === 'visibility',
+        );
+        expect(visibilityPatches).toHaveLength(1);
+        expect(visibilityPatches[0]).toMatchObject({ value: 'public', version: 1 });
+
+        const noop = await library.updateCollection(collectionId, {
+            name: 'Vinyls',
+            description: null,
+            visibility: 'public',
+        });
+        expect(noop.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterPublic);
+
+        const madePrivate = await library.updateCollection(collectionId, {
+            name: 'Vinyls',
+            description: null,
+            visibility: 'private',
+        });
+        expect(madePrivate.status).toBe('saved');
+        if (madePrivate.status !== 'saved') return;
+        expect(madePrivate.collection.visibility).toBe('private');
+        const allVisibilityPatches = (await repository.listOutbox(GUEST_OWNER_ID))
+            .filter((operation) =>
+                operation.entityType === 'collection'
+                && operation.kind === 'patch'
+                && operation.field === 'visibility',
+            );
+        expect(allVisibilityPatches).toHaveLength(1);
+        expect(allVisibilityPatches[0]).toMatchObject({ value: 'private', version: 2 });
+    });
+
     it('updateCollection rejects a blank name and returns not-found for missing or deleted collections', async () => {
         const { databaseName, repository, library } = configureLibrary();
         const created = await createValidCollection(library, 'Vinyls');
