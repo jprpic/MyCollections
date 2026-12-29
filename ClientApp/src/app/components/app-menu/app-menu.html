@@ -97,6 +97,9 @@
                     </svg>
                     <span>{{ reloading() ? 'Reloading…' : 'Reload app' }}</span>
                 </button>
+                @if (versionLabel(); as label) {
+                    <p class="app-version">{{ label }}</p>
+                }
             </div>
         </section>
     }

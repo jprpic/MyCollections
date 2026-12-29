@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './app';
 import { routes } from './app.routes';
 import { AppUpdateService } from './services/app-update.service';
+import { APP_VERSION_LOADER } from './services/app-version.service';
 import { AuthService } from './services/auth.service';
 import { LayoutService } from './services/layout.service';
 import { LibraryService } from './services/library.service';
@@ -56,6 +57,7 @@ describe('App', () => {
                     },
                 },
                 { provide: AppUpdateService, useValue: updates },
+                { provide: APP_VERSION_LOADER, useValue: vi.fn(async () => null) },
                 { provide: LayoutService, useValue: { isWide: signal(false) } },
                 {
                     provide: AuthService,

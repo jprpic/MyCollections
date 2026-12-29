@@ -169,6 +169,14 @@
     stroke-linejoin: round;
 }
 
+.app-version {
+    margin: 4px 12px 6px;
+    color: var(--text-subtle);
+    font-size: .75rem;
+    line-height: 1.4;
+    opacity: .75;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .menu-trigger,
     .menu-row {

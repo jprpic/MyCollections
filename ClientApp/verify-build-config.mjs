@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const clientRoot = dirname(fileURLToPath(import.meta.url));
 const cliPath = resolve(clientRoot, 'node_modules/@angular/cli/bin/ng.js');
+const versionScript = resolve(clientRoot, 'scripts/write-version.mjs');
 const outputRoot = mkdtempSync(join(tmpdir(), 'mycollections-build-config-'));
 const localUrl = 'http://127.0.0.1:54321';
 const localKey = 'sb_publishable_ACJWlzQHlZjBrEguHvfOxg_3BJgxAaH';
@@ -117,6 +118,10 @@ function verifyProductionPwa(outputPath) {
         'production prefetch group does not include /MyCollections/index.html',
     );
     assert.ok(
+        prefetchUrls.includes('/MyCollections/version.json'),
+        'production prefetch group does not include /MyCollections/version.json',
+    );
+    assert.ok(
         prefetchUrls.some((url) => String(url).endsWith('.js')),
         'production prefetch group does not include JavaScript bundles',
     );
@@ -153,6 +158,18 @@ function containsServiceRoleJwt(bundle) {
     });
 }
 
+function verifyVersionStamp(outputPath, configuration) {
+    const versionPath = findEmittedFile(outputPath, 'version.json');
+    assert.ok(versionPath, `${configuration} build emitted no version.json`);
+    const versionInfo = JSON.parse(readFileSync(versionPath, 'utf8'));
+    const packageVersion = JSON.parse(readFileSync(join(clientRoot, 'package.json'), 'utf8')).version;
+    assert.deepEqual(
+        versionInfo,
+        { version: packageVersion },
+        `${configuration} version.json does not match the package.json version`,
+    );
+}
+
 function verifyBuild(configuration, expectedValues, excludedValues) {
     const outputPath = join(outputRoot, configuration);
     const result = spawnSync(process.execPath, [
@@ -169,6 +186,7 @@ function verifyBuild(configuration, expectedValues, excludedValues) {
 
     const assets = collectBrowserAssets(outputPath);
     assert.ok(assets.length > 0, `Angular ${configuration} build emitted no browser assets`);
+    verifyVersionStamp(outputPath, configuration);
     const bundle = assets.map((asset) => readFileSync(asset, 'utf8')).join('\n');
     for (const value of expectedValues) {
         assert.ok(bundle.includes(value), `${configuration} bundle is missing ${value}`);
@@ -187,6 +205,10 @@ function verifyBuild(configuration, expectedValues, excludedValues) {
     }
     console.log(`Verified ${configuration} browser assets and auth configuration.`);
 }
+
+const versionResult = spawnSync(process.execPath, [versionScript], { cwd: clientRoot, stdio: 'inherit' });
+if (versionResult.error) throw versionResult.error;
+assert.equal(versionResult.status, 0, 'version stamp generation failed');
 
 try {
     verifyBuild(

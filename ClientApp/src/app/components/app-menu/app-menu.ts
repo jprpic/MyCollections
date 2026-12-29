@@ -3,9 +3,11 @@ import { Router } from '@angular/router';
 
 import { environment } from '../../../environments/environment';
 import { AppUpdateService } from '../../services/app-update.service';
+import { AppVersionService } from '../../services/app-version.service';
 import { AuthService } from '../../services/auth.service';
 import { OwnerScopeService } from '../../services/owner-scope.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { describeAppVersion } from '../../utils/app-version.utils';
 import { describeMenuSyncState } from '../../utils/sync-feedback.utils';
 import { LocalSignInComponent } from '../local-sign-in/local-sign-in.entry';
 
@@ -23,6 +25,7 @@ export class AppMenuComponent {
     protected readonly auth = inject(AuthService);
     protected readonly localPasswordSignInEnabled = environment.localPasswordSignIn;
     private readonly updates = inject(AppUpdateService);
+    private readonly appVersion = inject(AppVersionService);
     private readonly ownerScope = inject(OwnerScopeService);
     private readonly gate = inject(SignInGateService);
     private readonly router = inject(Router);
@@ -38,6 +41,7 @@ export class AppMenuComponent {
         state: this.ownerScope.syncState(),
         offline: this.ownerScope.offline(),
     }));
+    protected readonly versionLabel = computed(() => describeAppVersion(this.appVersion.info()));
 
     protected toggleMenu(): void {
         this.open.update((open) => !open);

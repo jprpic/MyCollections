@@ -3,9 +3,11 @@
 Run from the Angular project folder, `C:\Projects\MyCollections\ClientApp`:
 
 ```
-ng build
+npm run build
 npx angular-cli-ghpages --dir=dist/ClientApp/browser
 ```
+
+`npm run build` runs the `prebuild` hook (`scripts/write-version.mjs`) and then `ng build`. The hook copies the `version` from `package.json` (currently `1.0.0`) into `public/version.json`, and the app shows it in the menu under **Reload app** (e.g. `v1.0.0`). To version a deploy, bump `package.json` first — use `npm run bump:patch` (or `bump:minor` / `bump:major`) or edit `version` by hand. `public/version.json` is gitignored and bundled with the app shell (prefetched by the service worker), so the label matches the running build, even offline. Running `ng build` directly still works but skips regenerating the version file.
 
 `ng build` uses the `production` configuration by default. Its `baseHref` is already `/MyCollections/` in `angular.json`, so no `--base-href` flag is needed (the site is `https://jprpic.github.io/MyCollections/`). `angular-cli-ghpages` pushes `dist/ClientApp/browser` to the `gh-pages` branch and adds `.nojekyll` plus `404.html` (SPA deep-link fallback) automatically. Add `--dry-run` to build and inspect without pushing.
 

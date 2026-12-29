@@ -9,9 +9,11 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { environment } from '../../../environments/environment';
 import { SyncState } from '../../models/sync.model';
 import { AppUpdateService } from '../../services/app-update.service';
+import { APP_VERSION_LOADER } from '../../services/app-version.service';
 import { AuthService } from '../../services/auth.service';
 import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import type { AppVersionInfo } from '../../utils/app-version.utils';
 import { AppMenuComponent } from './app-menu';
 
 describe('AppMenuComponent', () => {
@@ -31,6 +33,7 @@ describe('AppMenuComponent', () => {
         signOut: ReturnType<typeof vi.fn<() => Promise<void>>>;
     };
     let updateService: { reloadApp: ReturnType<typeof vi.fn<() => Promise<void>>> };
+    let versionLoader: ReturnType<typeof vi.fn<() => Promise<AppVersionInfo | null>>>;
     let syncState: WritableSignal<SyncState>;
     let offline: WritableSignal<boolean>;
     let refreshData: ReturnType<typeof vi.fn<() => Promise<RefreshOutcome>>>;
@@ -53,6 +56,7 @@ describe('AppMenuComponent', () => {
             signOut: vi.fn(async () => undefined),
         };
         updateService = { reloadApp: vi.fn(async () => undefined) };
+        versionLoader = vi.fn(async () => null);
         syncState = signal<SyncState>('synced');
         offline = signal(false);
         refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
@@ -67,6 +71,7 @@ describe('AppMenuComponent', () => {
             providers: [
                 { provide: AuthService, useValue: authService },
                 { provide: AppUpdateService, useValue: updateService },
+                { provide: APP_VERSION_LOADER, useValue: versionLoader },
                 {
                     provide: OwnerScopeService,
                     useValue: {
@@ -204,6 +209,29 @@ describe('AppMenuComponent', () => {
         await fixture.whenStable();
 
         expect(updateService.reloadApp).toHaveBeenCalledOnce();
+    });
+
+    it('shows the running app version under Reload app when one is available', async () => {
+        versionLoader.mockResolvedValueOnce({ version: '1.0.0' });
+        const { fixture, host } = openMenu();
+
+        await vi.waitFor(() => {
+            fixture.detectChanges();
+            expect(host.querySelector('.app-version')).not.toBeNull();
+        });
+
+        const label = host.querySelector('.app-version')!;
+        expect(label.textContent).toBe('v1.0.0');
+        const reload = host.querySelector<HTMLButtonElement>('[data-menu-action="reload"]')!;
+        expect(reload.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('hides the app version label when no version is readable', async () => {
+        const { fixture, host } = openMenu();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(host.querySelector('.app-version')).toBeNull();
     });
 
     it('opens the profile page from the menu and closes the panel', async () => {
