@@ -56,6 +56,18 @@
             </div>
 
             <div class="menu-actions">
+                <button
+                    class="menu-row"
+                    type="button"
+                    data-menu-action="profile"
+                    (click)="openProfile()"
+                >
+                    <svg class="menu-row-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="8" r="3.5"></circle>
+                        <path d="M5 19a7 7 0 0 1 14 0"></path>
+                    </svg>
+                    <span>Profile</span>
+                </button>
                 <p class="sync-status" role="status">{{ syncMessage() }}</p>
                 <button
                     class="menu-row"

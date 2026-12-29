@@ -1,0 +1,47 @@
+@if (state().kind === 'loading') {
+    <p class="profile-loading" role="status">Loading your profile…</p>
+} @else if (state().kind === 'signed-out') {
+    <section class="profile-signed-out">
+        <p class="profile-signed-out-message">Sign in to view your profile.</p>
+        <button type="button" class="profile-sign-in-button" (click)="open()">Sign in</button>
+    </section>
+} @else if (state().kind === 'unavailable') {
+    <section class="profile-unavailable">
+        <p class="profile-unavailable-message" role="alert">Could not load your profile.</p>
+        <button type="button" class="profile-retry-button" (click)="open()">Retry</button>
+    </section>
+} @else if (readyProfile(); as profile) {
+    <section class="profile-page" aria-labelledby="own-profile-title">
+        <h2 id="own-profile-title" class="profile-heading">Your profile</h2>
+        <form class="profile-form" novalidate (submit)="onSubmit($event)">
+            <label class="profile-field" for="profile-display-name">
+                Display name
+                <input
+                    id="profile-display-name"
+                    type="text"
+                    autocomplete="name"
+                    [value]="displayNameDraft()"
+                    [disabled]="saving()"
+                    [attr.aria-invalid]="nameError() ? 'true' : null"
+                    [attr.aria-describedby]="nameError() ? 'profile-display-name-error' : null"
+                    (input)="onDisplayNameInput($any($event.target).value)"
+                >
+            </label>
+            @if (nameError(); as message) {
+                <p id="profile-display-name-error" class="profile-error" role="alert">{{ message }}</p>
+            }
+            @if (saveFailure(); as message) {
+                <p class="profile-error" role="alert">{{ message }}</p>
+            }
+            @if (savedNotice(); as message) {
+                <p class="profile-saved" role="status">{{ message }}</p>
+            }
+            <div class="profile-actions">
+                <button type="submit" class="profile-save-button" [disabled]="saving()">
+                    {{ saving() ? 'Saving…' : 'Save' }}
+                </button>
+            </div>
+        </form>
+        <a class="profile-public-link" [routerLink]="['/u', profile.id]">View public profile</a>
+    </section>
+}

@@ -455,4 +455,150 @@ describe('PublicLibraryService', () => {
         await expect(profileFailure.service.getPublicBundle('bundle-1'))
             .rejects.toThrow('profile failed');
     });
+
+    it('returns null for a missing or tombstoned profile without querying public items', async () => {
+        const { service, calls } = configure({
+            profiles: () => ({ data: null, error: null }),
+        });
+
+        await expect(service.getPublicProfile('missing')).resolves.toBeNull();
+        expect(calls.map((call) => call.table)).toEqual(['profiles']);
+        expect(calls[0].eqs).toEqual([['id', 'missing']]);
+        expect(calls[0].is).toEqual([['deleted_at', null]]);
+        expect(calls[0].maybeSingle).toBe(true);
+    });
+
+    it('filters public collections and bundles by owner, visibility, and deleted state', async () => {
+        const { service, calls } = configure({
+            profiles: () => ({ data: { id: 'owner-1', display_name: 'Ada' }, error: null }),
+            collections: () => ({ data: [], error: null }),
+            bundles: () => ({ data: [], error: null }),
+        });
+
+        await service.getPublicProfile('owner-1');
+
+        const profileCall = calls.find((call) => call.table === 'profiles')!;
+        expect(profileCall.columns).toBe('id, display_name');
+        expect(profileCall.eqs).toEqual([['id', 'owner-1']]);
+        expect(profileCall.is).toEqual([['deleted_at', null]]);
+
+        const collectionCall = calls.find((call) => call.table === 'collections')!;
+        expect(collectionCall.columns).toBe(
+            'id, owner_id, name, description, bundle_id, bundle_position, created_at',
+        );
+        expect(collectionCall.eqs).toEqual([
+            ['owner_id', 'owner-1'],
+            ['visibility', 'public'],
+        ]);
+        expect(collectionCall.is).toEqual([['deleted_at', null]]);
+        expect(collectionCall.maybeSingle).toBe(false);
+
+        const bundleCall = calls.find((call) => call.table === 'bundles')!;
+        expect(bundleCall.columns).toBe('id, owner_id, name, description, created_at');
+        expect(bundleCall.eqs).toEqual([
+            ['owner_id', 'owner-1'],
+            ['visibility', 'public'],
+        ]);
+        expect(bundleCall.is).toEqual([['deleted_at', null]]);
+        expect(bundleCall.maybeSingle).toBe(false);
+    });
+
+    it('merges public collections and bundles newest first and skips malformed rows', async () => {
+        const { service } = configure({
+            profiles: () => ({ data: { id: 'owner-1', display_name: 'Ada' }, error: null }),
+            collections: () => ({
+                data: [
+                    { ...collectionRow, id: 'col-a', created_at: '2026-12-27T10:00:00+00:00' },
+                    { name: 'Malformed' },
+                    { ...collectionRow, id: 'col-b', created_at: '2026-12-27T10:05:00+00:00' },
+                ],
+                error: null,
+            }),
+            bundles: () => ({
+                data: [
+                    { ...bundleRow, id: 'bundle-a', created_at: '2026-12-27T10:00:00+00:00' },
+                    { ...bundleRow, id: 'bundle-b', created_at: '2026-12-27T10:05:00+00:00' },
+                    { label: 'Malformed' },
+                ],
+                error: null,
+            }),
+        });
+
+        const details = await service.getPublicProfile('owner-1');
+
+        expect(details).not.toBeNull();
+        expect(details!.userId).toBe('owner-1');
+        expect(details!.displayName).toBe('Ada');
+        expect(details!.items.map((item) => item.kind === 'collection'
+            ? `collection:${item.collection.id}`
+            : `bundle:${item.bundle.id}`)).toEqual([
+            'bundle:bundle-b',
+            'collection:col-b',
+            'bundle:bundle-a',
+            'collection:col-a',
+        ]);
+        const firstCollection = details!.items[1];
+        expect(firstCollection.kind).toBe('collection');
+        if (firstCollection.kind === 'collection') {
+            expect(firstCollection.collection).toEqual({
+                id: 'col-b',
+                name: 'Vinyls',
+                description: 'Records I own',
+                visibility: 'public',
+                bundleId: null,
+                bundlePosition: null,
+                createdAt: '2026-12-27T10:05:00+00:00',
+            });
+        }
+        const firstBundle = details!.items[0];
+        expect(firstBundle.kind).toBe('bundle');
+        if (firstBundle.kind === 'bundle') {
+            expect(firstBundle.bundle).toEqual({
+                id: 'bundle-b',
+                name: 'Records',
+                description: 'My vinyls',
+                visibility: 'public',
+                createdAt: '2026-12-27T10:05:00+00:00',
+            });
+        }
+    });
+
+    it('returns a profile with no public items when nothing is shared', async () => {
+        const { service } = configure({
+            profiles: () => ({ data: { id: 'owner-1', display_name: 'Ada' }, error: null }),
+            collections: () => ({ data: [], error: null }),
+            bundles: () => ({ data: [], error: null }),
+        });
+
+        const details = await service.getPublicProfile('owner-1');
+
+        expect(details).toEqual({ userId: 'owner-1', displayName: 'Ada', items: [] });
+    });
+
+    it('throws when the profile or a public item query returns an error', async () => {
+        const profileFailure = configure({
+            profiles: () => ({ data: null, error: { message: 'profile failed' } }),
+        });
+        await expect(profileFailure.service.getPublicProfile('owner-1'))
+            .rejects.toThrow('profile failed');
+        expect(profileFailure.calls.map((call) => call.table)).toEqual(['profiles']);
+
+        TestBed.resetTestingModule();
+        const collectionFailure = configure({
+            profiles: () => ({ data: { id: 'owner-1', display_name: 'Ada' }, error: null }),
+            collections: () => ({ data: null, error: { message: 'collections failed' } }),
+            bundles: () => ({ data: [], error: null }),
+        });
+        await expect(collectionFailure.service.getPublicProfile('owner-1'))
+            .rejects.toThrow('collections failed');
+
+        TestBed.resetTestingModule();
+        const bundleFailure = configure({
+            profiles: () => ({ data: { id: 'owner-1', display_name: 'Ada' }, error: null }),
+            collections: () => ({ data: [], error: null }),
+            bundles: () => ({ data: null, error: { message: 'bundles failed' } }),
+        });
+        await expect(bundleFailure.service.getPublicProfile('owner-1'))
+            .rejects.toThrow('bundles failed');
+    });
 });

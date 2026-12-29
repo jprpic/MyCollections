@@ -35,6 +35,15 @@
     font-weight: 650;
 }
 
+.reader-owner-link {
+    color: var(--accent-strong);
+    text-decoration: none;
+}
+
+.reader-owner-link:hover {
+    text-decoration: underline;
+}
+
 .reader-loading {
     margin: 0;
     color: var(--text-muted);

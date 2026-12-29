@@ -195,3 +195,18 @@ export type ReorderColumnResult =
     | { status: 'reordered'; columns: Column[] }
     | { status: 'unchanged'; columns: Column[] }
     | { status: 'not-found' };
+
+export interface Profile {
+    id: string;
+    displayName: string;
+}
+
+export interface UpdateProfileInput {
+    displayName: string;
+}
+
+export type UpdateProfileResult =
+    | { status: 'saved'; profile: Profile }
+    | { status: 'invalid-name' }
+    | { status: 'not-signed-in' }
+    | { status: 'profile-unavailable' };

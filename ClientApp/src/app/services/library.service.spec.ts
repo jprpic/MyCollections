@@ -3367,3 +3367,132 @@ describe('LibraryService owner scopes', () => {
         });
     });
 });
+
+describe('LibraryService profiles', () => {
+    function makeUser(id: string): User {
+        return {
+            id,
+            app_metadata: {},
+            user_metadata: {},
+            aud: 'authenticated',
+            created_at: '2026-12-28T00:00:00.000Z',
+            email: `${id}@mycollections.test`,
+        };
+    }
+
+    function profileEntity(id: string, displayName: string) {
+        return {
+            entityType: 'profile' as const,
+            id,
+            fields: { displayName },
+        };
+    }
+
+    async function configureSignedInProfile(): Promise<ReturnType<typeof configureLibrary>> {
+        const context = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await context.repository.create('account-a', [profileEntity('account-a', 'Ada')]);
+        await context.library.getProfile();
+        await vi.waitFor(() => {
+            expect(context.syncEngine.pull).toHaveBeenCalled();
+        });
+        context.syncEngine.requestSync.mockClear();
+        return context;
+    }
+
+    beforeEach(() => {
+        TestBed.resetTestingModule();
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        TestBed.resetTestingModule();
+    });
+
+    it('returns null for a guest and for an account without a local profile', async () => {
+        const guest = configureLibrary({ initialized: true, user: null });
+        expect(await guest.library.getProfile()).toBeNull();
+
+        TestBed.resetTestingModule();
+        const account = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        expect(await account.library.getProfile()).toBeNull();
+    });
+
+    it('maps the pulled local profile for the signed-in account', async () => {
+        const { repository, library } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await repository.create('account-a', [profileEntity('account-a', 'Ada')]);
+
+        expect(await library.getProfile()).toEqual({ id: 'account-a', displayName: 'Ada' });
+    });
+
+    it('writes one profile patch in one transaction and schedules sync', async () => {
+        const { repository, library, syncEngine } = await configureSignedInProfile();
+
+        const result = await library.updateProfile({ displayName: '  Ada Lovelace  ' });
+
+        expect(result).toEqual({
+            status: 'saved',
+            profile: { id: 'account-a', displayName: 'Ada Lovelace' },
+        });
+        const record = await repository.getLive('account-a', 'profile', 'account-a');
+        expect(record?.fields['displayName']).toBe('Ada Lovelace');
+        const patches = (await repository.listOutbox('account-a')).filter((operation) =>
+            operation.entityType === 'profile'
+            && operation.entityId === 'account-a'
+            && operation.kind === 'patch',
+        );
+        expect(patches).toHaveLength(1);
+        expect(patches[0]).toMatchObject({ field: 'displayName', value: 'Ada Lovelace' });
+        expect(syncEngine.requestSync).toHaveBeenCalledTimes(1);
+        expect(syncEngine.requestSync).toHaveBeenCalledWith('account-a');
+    });
+
+    it('does not write or schedule sync when the display name is unchanged', async () => {
+        const { repository, library, syncEngine } = await configureSignedInProfile();
+        const before = await repository.listOutbox('account-a');
+
+        const result = await library.updateProfile({ displayName: '  Ada  ' });
+
+        expect(result).toEqual({
+            status: 'saved',
+            profile: { id: 'account-a', displayName: 'Ada' },
+        });
+        expect(await repository.listOutbox('account-a')).toEqual(before);
+        expect(syncEngine.requestSync).not.toHaveBeenCalled();
+    });
+
+    it('refuses a blank display name and a missing profile without writing', async () => {
+        const { repository, library, syncEngine } = configureLibrary({
+            initialized: true,
+            user: makeUser('account-a'),
+        });
+        await library.getProfile();
+        await vi.waitFor(() => {
+            expect(syncEngine.pull).toHaveBeenCalled();
+        });
+        syncEngine.requestSync.mockClear();
+
+        expect(await library.updateProfile({ displayName: '   ' }))
+            .toEqual({ status: 'invalid-name' });
+        expect(await library.updateProfile({ displayName: 'Ada' }))
+            .toEqual({ status: 'profile-unavailable' });
+        expect(await repository.listOutbox('account-a')).toEqual([]);
+        expect(syncEngine.requestSync).not.toHaveBeenCalled();
+    });
+
+    it('rejects profile writes for the guest scope', async () => {
+        const { repository, library } = configureLibrary({ initialized: true, user: null });
+
+        expect(await library.updateProfile({ displayName: 'Ada' }))
+            .toEqual({ status: 'not-signed-in' });
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual([]);
+    });
+});

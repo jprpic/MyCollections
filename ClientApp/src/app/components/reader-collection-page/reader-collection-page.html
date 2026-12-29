@@ -20,7 +20,12 @@
                 <p class="reader-description">{{ details.collection.description }}</p>
             }
             @if (details.ownerDisplayName) {
-                <p class="reader-owner">by {{ details.ownerDisplayName }}</p>
+                <p class="reader-owner">
+                    by <a
+                        class="reader-owner-link"
+                        [routerLink]="['/u', details.ownerId]"
+                    >{{ details.ownerDisplayName }}</a>
+                </p>
             }
         </header>
 

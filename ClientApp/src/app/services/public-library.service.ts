@@ -9,7 +9,12 @@ import {
     ColumnEnumValue,
     EntryRow,
 } from '../models/library.model';
-import { PublicBundleDetails, PublicCollectionDetails } from '../models/public-library.model';
+import {
+    PublicBundleDetails,
+    PublicCollectionDetails,
+    PublicProfileDetails,
+    PublicProfileItem,
+} from '../models/public-library.model';
 import { orderBundleMembers } from '../utils/bundle.utils';
 import { compareColumnOrder, compareStrings } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
@@ -235,6 +240,80 @@ export class PublicLibraryService {
             .from('collections')
             .select('id, owner_id, name, description, bundle_id, bundle_position, created_at')
             .eq('bundle_id', bundleId)
+            .eq('owner_id', ownerId)
+            .eq('visibility', 'public')
+            .is('deleted_at', null);
+        if (error) throw toError(error);
+        return data;
+    }
+
+    async getPublicProfile(userId: string): Promise<PublicProfileDetails | null> {
+        const { data, error } = await this.auth.client
+            .from('profiles')
+            .select('id, display_name')
+            .eq('id', userId)
+            .is('deleted_at', null)
+            .maybeSingle();
+        if (error) throw toError(error);
+
+        const profileRow = asRecord(data);
+        if (!profileRow) return null;
+
+        const [collectionData, bundleData] = await this.loadPublicProfileItems(userId);
+
+        const items: PublicProfileItem[] = [
+            ...rowsOf(collectionData)
+                .filter(hasId)
+                .map((row): PublicProfileItem => ({
+                    kind: 'collection',
+                    collection: mapCollection(row),
+                })),
+            ...rowsOf(bundleData)
+                .filter(hasId)
+                .map((row): PublicProfileItem => ({
+                    kind: 'bundle',
+                    bundle: mapBundle(row),
+                })),
+        ];
+        items.sort((left, right) => {
+            const leftCreatedAt = left.kind === 'collection'
+                ? left.collection.createdAt
+                : left.bundle.createdAt;
+            const rightCreatedAt = right.kind === 'collection'
+                ? right.collection.createdAt
+                : right.bundle.createdAt;
+            const leftId = left.kind === 'collection' ? left.collection.id : left.bundle.id;
+            const rightId = right.kind === 'collection' ? right.collection.id : right.bundle.id;
+            return compareStrings(rightCreatedAt, leftCreatedAt)
+                || compareStrings(leftId, rightId);
+        });
+
+        return {
+            userId,
+            displayName: asString(profileRow['display_name']),
+            items,
+        };
+    }
+
+    private loadPublicProfileItems(userId: string): Promise<[unknown, unknown]> {
+        return Promise.all([this.loadPublicCollectionsOf(userId), this.loadPublicBundlesOf(userId)]);
+    }
+
+    private async loadPublicCollectionsOf(ownerId: string): Promise<unknown> {
+        const { data, error } = await this.auth.client
+            .from('collections')
+            .select('id, owner_id, name, description, bundle_id, bundle_position, created_at')
+            .eq('owner_id', ownerId)
+            .eq('visibility', 'public')
+            .is('deleted_at', null);
+        if (error) throw toError(error);
+        return data;
+    }
+
+    private async loadPublicBundlesOf(ownerId: string): Promise<unknown> {
+        const { data, error } = await this.auth.client
+            .from('bundles')
+            .select('id, owner_id, name, description, created_at')
             .eq('owner_id', ownerId)
             .eq('visibility', 'public')
             .is('deleted_at', null);

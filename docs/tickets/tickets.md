@@ -324,17 +324,19 @@ Design: [Share a bundle with a signed-in reader](./share-a-bundle-with-a-signed-
 
 ## Public profile and display name
 
+Design: [Public profile and display name](./public-profile-and-display-name-implementation-design.md)
+
 **Why:** A share link should show whose list it is, and an owner should be able to see and change what others see.
 
 **What to build:** An own-profile page reachable from the menu with a display-name editor and a link to the owner's public profile. The `/u/:userId` page is visible to any signed-in user (signed-out visitors get the sign-in gate with the profile link as the return target) and lists the display name plus the user's public collections and public bundles newest first by creation time. The owner's display name on shared collection and bundle views links to that profile, and a display-name change updates everywhere the profile is shown. A nonexistent user id renders the same 404 page. Profiles are readable by authenticated users and editable only by their owner; no anonymous access.
 
 **Blocked by:** Share a bundle with a signed-in reader
 
-- [ ] `/profile` shows the display-name editor and a link to the owner's public profile; saving updates the name.
-- [ ] `/u/:userId` shows the display name and the user's public collections and bundles newest first, with private items absent.
-- [ ] The owner name on a shared collection or bundle opens the owner's profile; a renamed display name shows the new name.
-- [ ] Signed-out visitors get the sign-in gate for profile routes; a nonexistent user id shows the same 404 page.
-- [ ] Database security tests cover profile readability for authenticated users, owner-only edits, and no anonymous access; rendered tests cover the profile pages and name links.
+- [x] `/profile` shows the display-name editor and a link to the owner's public profile; saving updates the name.
+- [x] `/u/:userId` shows the display name and the user's public collections and bundles newest first, with private items absent.
+- [x] The owner name on a shared collection or bundle opens the owner's profile; a renamed display name shows the new name.
+- [x] Signed-out visitors get the sign-in gate for profile routes; a nonexistent user id shows the same 404 page.
+- [x] Database security tests cover profile readability for authenticated users, owner-only edits, and no anonymous access; rendered tests cover the profile pages and name links.
 
 ## Prune tombstones
 

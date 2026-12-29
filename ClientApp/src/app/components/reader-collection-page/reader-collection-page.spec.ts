@@ -205,6 +205,9 @@ describe('ReaderCollectionPageComponent', () => {
         expect(host.querySelector('.reader-collection-name')?.textContent).toBe('Vinyls');
         expect(host.querySelector('.reader-description')?.textContent).toBe('Records I own');
         expect(host.querySelector('.reader-owner')?.textContent).toContain('by Ada');
+        const ownerLink = host.querySelector<HTMLAnchorElement>('.reader-owner-link')!;
+        expect(ownerLink.textContent?.trim()).toBe('Ada');
+        expect(ownerLink.getAttribute('href')).toBe('/u/owner-1');
 
         const rows = Array.from(host.querySelectorAll('.collection-table tbody tr.entry-row'));
         expect(rows).toHaveLength(2);

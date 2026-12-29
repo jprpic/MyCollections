@@ -1,0 +1,38 @@
+@if (state().kind === 'loading') {
+    <p class="profile-loading" role="status">Loading profile…</p>
+} @else if (state().kind === 'signed-out') {
+    <section class="profile-signed-out">
+        <p class="profile-signed-out-message">Sign in to view this profile.</p>
+        <button type="button" class="profile-sign-in-button" (click)="retry()">Sign in</button>
+    </section>
+} @else if (state().kind === 'not-found') {
+    <app-not-found-page></app-not-found-page>
+} @else if (state().kind === 'error') {
+    <section class="profile-error-panel">
+        <p class="profile-error-message" role="alert">Could not load this profile.</p>
+        <button type="button" class="profile-retry-button" (click)="retry()">Retry</button>
+    </section>
+} @else if (readyDetails(); as details) {
+    <section class="profile-page" aria-labelledby="reader-profile-title">
+        <header class="profile-header">
+            <h2 id="reader-profile-title" class="profile-display-name">{{ details.displayName }}</h2>
+        </header>
+        @if (details.items.length === 0) {
+            <p class="profile-empty">Nothing shared publicly yet.</p>
+        } @else {
+            <ul class="profile-list">
+                @for (item of details.items; track itemKey(item)) {
+                    <li class="profile-list-entry">
+                        <a class="profile-item" [routerLink]="itemLink(item)">
+                            <span class="profile-item-kind">{{ itemKindLabel(item) }}</span>
+                            <span class="profile-item-name">{{ itemName(item) }}</span>
+                            @if (itemDescription(item); as description) {
+                                <span class="profile-item-description">{{ description }}</span>
+                            }
+                        </a>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}

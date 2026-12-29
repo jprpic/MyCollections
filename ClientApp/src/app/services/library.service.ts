@@ -26,6 +26,7 @@ import {
     DeleteEntryResult,
     Entry,
     EntryRow,
+    Profile,
     RemoveCollectionFromBundleResult,
     ReorderColumnResult,
     UpdateBundleInput,
@@ -35,6 +36,8 @@ import {
     UpdateColumnInput,
     UpdateColumnResult,
     UpdateEntryResult,
+    UpdateProfileInput,
+    UpdateProfileResult,
 } from '../models/library.model';
 import { GUEST_OWNER_ID, SyncState } from '../models/sync.model';
 import { nextBundlePosition, orderBundleMembers } from '../utils/bundle.utils';
@@ -113,6 +116,13 @@ function mapBundle(record: EntityRecord): Bundle {
         description: asNullableString(record.fields['description']),
         visibility: record.fields['visibility'] === 'public' ? 'public' : 'private',
         createdAt: asString(record.fields['createdAt']),
+    };
+}
+
+function mapProfile(ownerId: string, record: EntityRecord): Profile {
+    return {
+        id: ownerId,
+        displayName: asString(record.fields['displayName']),
     };
 }
 
@@ -926,6 +936,35 @@ export class LibraryService {
         }));
         await this.writes.apply(ownerId, { patches });
         return { status: 'reordered', columns: outcome.columns };
+    }
+
+    async getProfile(): Promise<Profile | null> {
+        const ownerId = await this.ownerScope.resolveOwnerId();
+        if (ownerId === GUEST_OWNER_ID) return null;
+        const record = await this.repository.getLive(ownerId, 'profile', ownerId);
+        if (!record) return null;
+        return mapProfile(ownerId, record);
+    }
+
+    async updateProfile(input: UpdateProfileInput): Promise<UpdateProfileResult> {
+        const ownerId = await this.ownerScope.resolveOwnerId();
+        if (ownerId === GUEST_OWNER_ID) return { status: 'not-signed-in' };
+
+        const name = input.displayName.trim();
+        if (!name) return { status: 'invalid-name' };
+
+        const record = await this.repository.getLive(ownerId, 'profile', ownerId);
+        if (!record) return { status: 'profile-unavailable' };
+
+        const current = mapProfile(ownerId, record);
+        if (current.displayName === name) {
+            return { status: 'saved', profile: current };
+        }
+
+        await this.writes.apply(ownerId, {
+            patches: [{ entityType: 'profile', id: ownerId, field: 'displayName', value: name }],
+        });
+        return { status: 'saved', profile: { id: ownerId, displayName: name } };
     }
 
     private async enforceLimit(

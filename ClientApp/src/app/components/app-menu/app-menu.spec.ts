@@ -37,7 +37,10 @@ describe('AppMenuComponent', () => {
     let ensureSignedIn: ReturnType<
         typeof vi.fn<(action: string, returnTarget?: string) => Promise<SignInGateOutcome>>
     >;
-    let router: { url: string };
+    let router: {
+        url: string;
+        navigateByUrl: ReturnType<typeof vi.fn<(url: string) => Promise<boolean>>>;
+    };
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
@@ -54,7 +57,10 @@ describe('AppMenuComponent', () => {
         offline = signal(false);
         refreshData = vi.fn(async (): Promise<RefreshOutcome> => 'refreshed');
         ensureSignedIn = vi.fn(async (): Promise<SignInGateOutcome> => 'signed-in');
-        router = { url: '/collections/collection-1' };
+        router = {
+            url: '/collections/collection-1',
+            navigateByUrl: vi.fn(async () => true),
+        };
 
         await TestBed.configureTestingModule({
             imports: [AppMenuComponent],
@@ -198,6 +204,19 @@ describe('AppMenuComponent', () => {
         await fixture.whenStable();
 
         expect(updateService.reloadApp).toHaveBeenCalledOnce();
+    });
+
+    it('opens the profile page from the menu and closes the panel', async () => {
+        const { fixture, host } = openMenu();
+
+        const profile = host.querySelector<HTMLButtonElement>('[data-menu-action="profile"]')!;
+        expect(profile.textContent).toContain('Profile');
+        profile.click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(router.navigateByUrl).toHaveBeenCalledWith('/profile');
+        expect(host.querySelector('#app-menu-panel')).toBeNull();
     });
 
     it('offers Refresh data as a separate menu row from Reload app', () => {

@@ -17,3 +17,15 @@ export interface PublicBundleDetails {
     /** Live public member collections in tab order (bundlePosition, createdAt, id). */
     collections: Collection[];
 }
+
+export type PublicProfileItem =
+    | { kind: 'collection'; collection: Collection }
+    | { kind: 'bundle'; bundle: Bundle };
+
+/** A live public profile: display name plus its public collections and bundles. */
+export interface PublicProfileDetails {
+    userId: string;
+    displayName: string;
+    /** Public collections and public bundles interleaved, newest first (createdAt desc, id asc). */
+    items: PublicProfileItem[];
+}

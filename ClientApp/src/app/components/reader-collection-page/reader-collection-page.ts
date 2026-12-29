@@ -1,6 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { PublicCollectionDetails } from '../../models/public-library.model';
 import { PublicLibraryService } from '../../services/public-library.service';
@@ -28,7 +28,7 @@ type ReaderState =
 @Component({
     selector: 'app-reader-collection-page',
     standalone: true,
-    imports: [CollectionGridComponent, NotFoundPageComponent],
+    imports: [RouterLink, CollectionGridComponent, NotFoundPageComponent],
     templateUrl: './reader-collection-page.html',
     styleUrl: './reader-collection-page.css',
 })

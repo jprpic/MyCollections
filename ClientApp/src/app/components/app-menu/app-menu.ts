@@ -87,6 +87,11 @@ export class AppMenuComponent {
         await this.performAuthAction(() => this.auth.signInWithGoogle(this.router.url || '/'));
     }
 
+    protected openProfile(): void {
+        this.closeMenu();
+        void this.router.navigateByUrl('/profile');
+    }
+
     protected async signOut(): Promise<void> {
         if (this.busy()) return;
         this.busy.set(true);

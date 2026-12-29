@@ -23,6 +23,8 @@ describe('App', () => {
         createCollection: ReturnType<typeof vi.fn>;
         createBundle: ReturnType<typeof vi.fn>;
         getBundle: ReturnType<typeof vi.fn>;
+        getProfile: ReturnType<typeof vi.fn>;
+        updateProfile: ReturnType<typeof vi.fn>;
     };
     let updates: { reloadApp: ReturnType<typeof vi.fn> };
 
@@ -34,6 +36,8 @@ describe('App', () => {
             createCollection: vi.fn(),
             createBundle: vi.fn(),
             getBundle: vi.fn(async () => null),
+            getProfile: vi.fn(async () => null),
+            updateProfile: vi.fn(),
         };
         updates = {
             reloadApp: vi.fn(async () => undefined),
@@ -48,6 +52,7 @@ describe('App', () => {
                     useValue: {
                         getPublicCollection: vi.fn(async () => null),
                         getPublicBundle: vi.fn(async () => null),
+                        getPublicProfile: vi.fn(async () => null),
                     },
                 },
                 { provide: AppUpdateService, useValue: updates },
@@ -67,6 +72,8 @@ describe('App', () => {
                     useValue: {
                         syncState: signal('synced').asReadonly(),
                         offline: signal(false).asReadonly(),
+                        activeOwnerId: signal('guest').asReadonly(),
+                        refreshVersion: signal(0).asReadonly(),
                         refreshData: vi.fn(async () => 'refreshed' as const),
                     },
                 },
@@ -199,5 +206,31 @@ describe('App', () => {
         fixture.detectChanges();
         host = fixture.nativeElement as HTMLElement;
         expect(host.querySelector('app-reader-bundle-page')).not.toBeNull();
+    });
+
+    it('routes /profile to the own profile page', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/profile');
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('app-own-profile-page')).not.toBeNull();
+    });
+
+    it('routes /u/:userId to the reader profile page', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/u/user-1');
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('app-reader-profile-page')).not.toBeNull();
     });
 });

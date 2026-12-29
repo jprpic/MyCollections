@@ -1,6 +1,6 @@
 begin;
 
-select plan(41);
+select plan(46);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values
@@ -281,6 +281,36 @@ select is(
      where id = '62000000-0000-0000-0000-0000000000a2'),
     0,
     'a private collection inside a public bundle is not selectable by id'
+);
+select is(
+    (select count(*)::integer from public.collections
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
+    1,
+    'owner-scoped collection filtering returns only the live public collection'
+);
+select is(
+    (select id::text from public.collections
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
+    '62000000-0000-0000-0000-0000000000a1',
+    'the owner public collection filter names the public collection'
+);
+select is(
+    (select count(*)::integer from public.bundles
+     where owner_id = '60000000-0000-0000-0000-0000000000a1'),
+    1,
+    'owner-scoped bundle filtering returns only the live public bundle'
+);
+select is(
+    (select display_name from public.profiles
+     where id = '60000000-0000-0000-0000-0000000000a1'),
+    'Ada',
+    'a signed-in reader reads a profile by id'
+);
+select is(
+    (select count(*)::integer from public.profiles
+     where id = '60000000-0000-0000-0000-00000000ffff'),
+    0,
+    'a nonexistent profile id returns no row'
 );
 
 -- ------------------------------------------------------------------ owner access
