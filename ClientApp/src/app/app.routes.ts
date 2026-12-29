@@ -5,6 +5,7 @@ import { CollectionPageComponent } from './components/collection-page/collection
 import { HomePageComponent } from './components/home-page/home-page';
 import { NotFoundPageComponent } from './components/not-found-page/not-found-page';
 import { PrintViewComponent } from './components/print-view/print-view';
+import { ReaderBundlePageComponent } from './components/reader-bundle-page/reader-bundle-page';
 import { ReaderCollectionPageComponent } from './components/reader-collection-page/reader-collection-page';
 
 export const routes: Routes = [
@@ -23,5 +24,7 @@ export const routes: Routes = [
   { path: 'bundles/:bundleId/collections/:collectionId', component: BundlePageComponent },
   { path: 'bundles/:bundleId', pathMatch: 'full', component: BundlePageComponent },
   { path: 'c/:collectionId', component: ReaderCollectionPageComponent },
+  { path: 'b/:bundleId', pathMatch: 'full', component: ReaderBundlePageComponent },
+  { path: 'b/:bundleId/collections/:collectionId', component: ReaderBundlePageComponent },
   { path: '**', component: NotFoundPageComponent },
 ];

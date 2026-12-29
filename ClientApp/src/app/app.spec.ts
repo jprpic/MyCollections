@@ -45,7 +45,10 @@ describe('App', () => {
                 { provide: LibraryService, useValue: library },
                 {
                     provide: PublicLibraryService,
-                    useValue: { getPublicCollection: vi.fn(async () => null) },
+                    useValue: {
+                        getPublicCollection: vi.fn(async () => null),
+                        getPublicBundle: vi.fn(async () => null),
+                    },
                 },
                 { provide: AppUpdateService, useValue: updates },
                 { provide: LayoutService, useValue: { isWide: signal(false) } },
@@ -178,5 +181,23 @@ describe('App', () => {
 
         const host = fixture.nativeElement as HTMLElement;
         expect(host.querySelector('app-reader-collection-page')).not.toBeNull();
+    });
+
+    it('routes /b/:bundleId and tab URLs to the reader bundle page', async () => {
+        const fixture = TestBed.createComponent(App);
+        fixture.detectChanges();
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/b/bundle-1');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        let host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('app-reader-bundle-page')).not.toBeNull();
+
+        await router.navigateByUrl('/b/bundle-1/collections/collection-1');
+        await fixture.whenStable();
+        fixture.detectChanges();
+        host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('app-reader-bundle-page')).not.toBeNull();
     });
 });

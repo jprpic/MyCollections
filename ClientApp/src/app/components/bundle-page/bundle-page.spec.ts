@@ -22,6 +22,7 @@ import {
 import { LayoutService } from '../../services/layout.service';
 import { LibraryService } from '../../services/library.service';
 import { OwnerScopeService, RefreshOutcome } from '../../services/owner-scope.service';
+import { SignInGateService } from '../../services/sign-in-gate.service';
 import { SyncState } from '../../models/sync.model';
 import { PrintViewComponent } from '../print-view/print-view';
 import { BundlePageComponent } from './bundle-page';
@@ -175,6 +176,7 @@ describe('BundlePageComponent', () => {
                     ...currentBundle,
                     name: input.name,
                     description: input.description ?? null,
+                    visibility: input.visibility ?? currentBundle.visibility,
                 };
                 return { status: 'saved' as const, bundle: { ...currentBundle } };
             }),
@@ -258,6 +260,10 @@ describe('BundlePageComponent', () => {
                     },
                 },
                 { provide: LayoutService, useValue: { isWide } },
+                {
+                    provide: SignInGateService,
+                    useValue: { ensureSignedIn: vi.fn(async () => 'signed-in' as const) },
+                },
             ],
         }).compileComponents();
     });
@@ -537,9 +543,65 @@ describe('BundlePageComponent', () => {
         expect(library.updateBundle).toHaveBeenCalledWith('bundle-1', {
             name: 'Updated records',
             description: 'My vinyls',
+            visibility: 'private',
         });
         expect(host.querySelector('.bundle-name')?.textContent).toContain('Updated records');
         expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+    });
+
+    it('shows the share-link panel after making the bundle public from settings', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+
+        host.querySelector<HTMLButtonElement>('.bundle-settings-button')!.click();
+        fixture.detectChanges();
+        const settings = host.querySelector('app-bundle-settings')!;
+        expect(settings.querySelector('.share-link-panel')).toBeNull();
+        typeInto(fixture, settings.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!, 'public');
+        settings.querySelector('.bundle-details-form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(library.updateBundle).toHaveBeenCalledWith('bundle-1', {
+            name: 'Records',
+            description: 'My vinyls',
+            visibility: 'public',
+        });
+        expect(host.querySelector('app-bundle-settings .share-link-panel')).not.toBeNull();
+        expect(
+            host.querySelector<HTMLInputElement>('app-bundle-settings #bundle-settings-share-link')!.value,
+        ).toContain('/b/bundle-1');
+    });
+
+    it('keeps Bundle settings open across an owner scope change while the bundle resolves', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+
+        host.querySelector<HTMLButtonElement>('.bundle-settings-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+        expect(host.querySelector('.bundle-name')?.textContent).toContain('Records');
+    });
+
+    it('closes Bundle settings and shows not-found when the bundle does not resolve in the new owner scope', async () => {
+        const { fixture, host } = await renderAt('/bundles/bundle-1');
+
+        host.querySelector<HTMLButtonElement>('.bundle-settings-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-bundle-settings')).not.toBeNull();
+
+        library.getBundle.mockResolvedValue(null);
+        ownerId.set('account-a');
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-bundle-settings')).toBeNull();
+        expect(host.querySelector('app-not-found-page')).not.toBeNull();
     });
 
     it('removing the active member relocates to the first remaining tab and replaces the long URL', async () => {

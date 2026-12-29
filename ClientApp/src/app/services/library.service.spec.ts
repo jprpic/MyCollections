@@ -2250,6 +2250,55 @@ describe('LibraryService bundles', () => {
         expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxBefore);
     });
 
+    it('updateBundle patches visibility only when it changes', async () => {
+        const { repository, library } = configureLibrary();
+        const created = await library.createBundle({ name: 'Records' });
+        if (created.status !== 'created') throw new Error('expected created bundle');
+        const bundleId = created.bundle.id;
+        expect(created.bundle.visibility).toBe('private');
+
+        const published = await library.updateBundle(bundleId, {
+            name: 'Records',
+            visibility: 'public',
+        });
+        expect(published.status).toBe('saved');
+        if (published.status !== 'saved') return;
+        expect(published.bundle.visibility).toBe('public');
+        const outboxAfterPublish = await repository.listOutbox(GUEST_OWNER_ID);
+        expect(outboxAfterPublish.filter((operation) =>
+            operation.entityType === 'bundle'
+            && operation.kind === 'patch'
+            && operation.field === 'visibility'
+            && operation.value === 'public',
+        )).toHaveLength(1);
+
+        const same = await library.updateBundle(bundleId, {
+            name: 'Records',
+            visibility: 'public',
+        });
+        expect(same.status).toBe('saved');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterPublish);
+
+        const omitted = await library.updateBundle(bundleId, { name: 'Records' });
+        expect(omitted.status).toBe('saved');
+        if (omitted.status === 'saved') expect(omitted.bundle.visibility).toBe('public');
+        expect(await repository.listOutbox(GUEST_OWNER_ID)).toEqual(outboxAfterPublish);
+
+        const hidden = await library.updateBundle(bundleId, {
+            name: 'Records',
+            visibility: 'private',
+        });
+        expect(hidden.status).toBe('saved');
+        if (hidden.status === 'saved') expect(hidden.bundle.visibility).toBe('private');
+        const outboxAfterHide = await repository.listOutbox(GUEST_OWNER_ID);
+        expect(outboxAfterHide.filter((operation) =>
+            operation.entityType === 'bundle'
+            && operation.kind === 'patch'
+            && operation.field === 'visibility'
+            && operation.value === 'private',
+        )).toHaveLength(1);
+    });
+
     it('deleteBundle detaches members and removes an unsubmitted bundle in one transaction', async () => {
         const { databaseName, repository, library } = configureLibrary();
         const created = await library.createBundle({ name: 'Records' });

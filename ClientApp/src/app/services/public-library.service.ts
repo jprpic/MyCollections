@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 
 import {
+    Bundle,
     CellValues,
     Collection,
     Column,
@@ -8,7 +9,8 @@ import {
     ColumnEnumValue,
     EntryRow,
 } from '../models/library.model';
-import { PublicCollectionDetails } from '../models/public-library.model';
+import { PublicBundleDetails, PublicCollectionDetails } from '../models/public-library.model';
+import { orderBundleMembers } from '../utils/bundle.utils';
 import { compareColumnOrder, compareStrings } from '../utils/column-editing.utils';
 import { normalizeCellValue } from '../utils/entry-values.utils';
 import { AuthService } from './auth.service';
@@ -68,6 +70,16 @@ function mapCollection(row: Record<string, unknown>): Collection {
         bundlePosition: typeof row['bundle_position'] === 'number'
             ? row['bundle_position']
             : null,
+        createdAt: asString(row['created_at']),
+    };
+}
+
+function mapBundle(row: Record<string, unknown>): Bundle {
+    return {
+        id: asString(row['id']),
+        name: asString(row['name']),
+        description: asNullableString(row['description']),
+        visibility: 'public',
         createdAt: asString(row['created_at']),
     };
 }
@@ -180,6 +192,51 @@ export class PublicLibraryService {
             .from(table)
             .select(columns)
             .eq('collection_id', collectionId)
+            .is('deleted_at', null);
+        if (error) throw toError(error);
+        return data;
+    }
+
+    async getPublicBundle(bundleId: string): Promise<PublicBundleDetails | null> {
+        const { data, error } = await this.auth.client
+            .from('bundles')
+            .select('id, owner_id, name, description, created_at')
+            .eq('id', bundleId)
+            .eq('visibility', 'public')
+            .is('deleted_at', null)
+            .maybeSingle();
+        if (error) throw toError(error);
+
+        const bundleRow = asRecord(data);
+        if (!bundleRow) return null;
+        const ownerId = asString(bundleRow['owner_id']);
+
+        const [memberData, ownerDisplayName] = await Promise.all([
+            this.loadPublicMembers(bundleId, ownerId),
+            this.loadDisplayName(ownerId),
+        ]);
+
+        const collections = orderBundleMembers(
+            rowsOf(memberData)
+                .filter(hasId)
+                .map(mapCollection),
+        );
+
+        return {
+            bundle: mapBundle(bundleRow),
+            ownerId,
+            ownerDisplayName,
+            collections,
+        };
+    }
+
+    private async loadPublicMembers(bundleId: string, ownerId: string): Promise<unknown> {
+        const { data, error } = await this.auth.client
+            .from('collections')
+            .select('id, owner_id, name, description, bundle_id, bundle_position, created_at')
+            .eq('bundle_id', bundleId)
+            .eq('owner_id', ownerId)
+            .eq('visibility', 'public')
             .is('deleted_at', null);
         if (error) throw toError(error);
         return data;

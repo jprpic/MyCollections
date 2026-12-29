@@ -14,6 +14,8 @@ import {
     UpdateBundleResult,
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { buildAppUrl } from '../../utils/app-url.utils';
 import { BundleSettingsComponent } from './bundle-settings';
 
 const bundle: Bundle = {
@@ -66,9 +68,13 @@ describe('BundleSettingsComponent', () => {
             typeof vi.fn<(bundleId: string, collectionId: string) => Promise<AddCollectionToBundleResult>>
         >;
     };
+    let ensureSignedIn: ReturnType<
+        typeof vi.fn<(action: string, returnTarget?: string) => Promise<SignInGateOutcome>>
+    >;
 
     beforeEach(async () => {
         TestBed.resetTestingModule();
+        ensureSignedIn = vi.fn(async (): Promise<SignInGateOutcome> => 'signed-in');
         library = {
             updateBundle: vi.fn(async (_id, input) => ({
                 status: 'saved' as const,
@@ -76,6 +82,7 @@ describe('BundleSettingsComponent', () => {
                     ...bundle,
                     name: input.name,
                     description: input.description ?? null,
+                    visibility: input.visibility ?? bundle.visibility,
                 },
             })),
             deleteBundle: vi.fn(async () => ({ status: 'deleted' as const })),
@@ -98,7 +105,10 @@ describe('BundleSettingsComponent', () => {
         };
         await TestBed.configureTestingModule({
             imports: [BundleSettingsComponent],
-            providers: [{ provide: LibraryService, useValue: library }],
+            providers: [
+                { provide: LibraryService, useValue: library },
+                { provide: SignInGateService, useValue: { ensureSignedIn } },
+            ],
         }).compileComponents();
     });
 
@@ -109,7 +119,7 @@ describe('BundleSettingsComponent', () => {
         fixture.detectChanges();
     }
 
-    async function renderSettings(options: { members?: Collection[] } = {}): Promise<{
+    async function renderSettings(options: { members?: Collection[]; bundle?: Bundle } = {}): Promise<{
         fixture: ComponentFixture<BundleSettingsComponent>;
         host: HTMLElement;
         changed: ReturnType<typeof vi.fn>;
@@ -117,7 +127,7 @@ describe('BundleSettingsComponent', () => {
         closed: ReturnType<typeof vi.fn>;
     }> {
         const fixture = TestBed.createComponent(BundleSettingsComponent);
-        fixture.componentRef.setInput('bundle', bundle);
+        fixture.componentRef.setInput('bundle', options.bundle ?? bundle);
         fixture.componentRef.setInput('members', options.members ?? defaultMembers);
         const changed = vi.fn();
         const deleted = vi.fn();
@@ -196,9 +206,154 @@ describe('BundleSettingsComponent', () => {
         expect(library.updateBundle).toHaveBeenCalledWith('bundle-1', {
             name: 'Vinyl bundle',
             description: 'Updated',
+            visibility: 'private',
         });
         expect(changed).toHaveBeenCalledOnce();
         expect(host.querySelector('.settings-error')).toBeNull();
+    });
+
+    it('initializes the visibility select and gates making a private bundle public', async () => {
+        const { fixture, host, changed } = await renderSettings();
+        const select = host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!;
+
+        expect(select.value).toBe('private');
+        typeInto(fixture, select, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this bundle public');
+        expect(library.updateBundle).toHaveBeenCalledWith('bundle-1', {
+            name: 'Records',
+            description: 'My vinyls',
+            visibility: 'public',
+        });
+        expect(changed).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not gate a public bundle saved back to private', async () => {
+        const publicBundle: Bundle = { ...bundle, visibility: 'public' };
+        const { fixture, host } = await renderSettings({ bundle: publicBundle });
+        const select = host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!;
+
+        expect(select.value).toBe('public');
+        typeInto(fixture, select, 'private');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).not.toHaveBeenCalled();
+        expect(library.updateBundle).toHaveBeenCalledWith('bundle-1', {
+            name: 'Records',
+            description: 'My vinyls',
+            visibility: 'private',
+        });
+    });
+
+    it('keeps the modal open with drafts and writes nothing when the gate is cancelled', async () => {
+        ensureSignedIn.mockResolvedValueOnce('cancelled');
+        const { fixture, host, changed } = await renderSettings();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#bundle-settings-name')!, 'Records 2');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this bundle public');
+        expect(library.updateBundle).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+        expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(host.querySelector<HTMLInputElement>('#bundle-settings-name')!.value).toBe('Records 2');
+        expect(host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!.value).toBe('public');
+        expect(host.querySelector('.settings-error')).toBeNull();
+    });
+
+    it('writes nothing in place when the gate redirects to Google', async () => {
+        ensureSignedIn.mockResolvedValueOnce('redirected');
+        const { fixture, host, changed } = await renderSettings();
+
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).toHaveBeenCalledWith('make this bundle public');
+        expect(library.updateBundle).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+    });
+
+    it('shows the name error without gating or writing when the name is blank and Public is selected', async () => {
+        const { fixture, host, changed } = await renderSettings();
+
+        typeInto(fixture, host.querySelector<HTMLInputElement>('#bundle-settings-name')!, '   ');
+        typeInto(fixture, host.querySelector<HTMLSelectElement>('#bundle-settings-visibility')!, 'public');
+        submitDetails(fixture, host);
+        await settle(fixture);
+
+        expect(ensureSignedIn).not.toHaveBeenCalled();
+        expect(library.updateBundle).not.toHaveBeenCalled();
+        expect(changed).not.toHaveBeenCalled();
+        expect(host.querySelector('#bundle-settings-name-error')?.textContent)
+            .toBe('Give the bundle a name.');
+    });
+
+    it('renders the share-link panel only when the saved bundle is public', async () => {
+        const privateRender = await renderSettings();
+        expect(privateRender.host.querySelector('.share-link-panel')).toBeNull();
+
+        const publicRender = await renderSettings({
+            bundle: { ...bundle, visibility: 'public' },
+        });
+        const panel = publicRender.host.querySelector('.share-link-panel')!;
+        expect(panel.querySelector('.share-link-hint')?.textContent)
+            .toContain('Only its public collections appear.');
+        const input = publicRender.host.querySelector<HTMLInputElement>('#bundle-settings-share-link')!;
+        expect(input.value).toBe(buildAppUrl('/b/bundle-1'));
+        expect(input.value.endsWith('/b/bundle-1')).toBe(true);
+        expect(input.readOnly).toBe(true);
+    });
+
+    it('copies the bundle share link to the clipboard and shows Copied', async () => {
+        const writeText = vi.fn(async (_text: string) => undefined);
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { writeText },
+        });
+        const { fixture, host } = await renderSettings({
+            bundle: { ...bundle, visibility: 'public' },
+        });
+        const button = host.querySelector<HTMLButtonElement>('.copy-link-button')!;
+
+        expect(button.textContent?.trim()).toBe('Copy link');
+        button.click();
+        await settle(fixture);
+
+        expect(writeText).toHaveBeenCalledWith(buildAppUrl('/b/bundle-1'));
+        expect(button.textContent?.trim()).toBe('Copied');
+        expect(host.querySelector('.copy-error')).toBeNull();
+    });
+
+    it('keeps the share link selectable and shows a quiet alert when copying fails', async () => {
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: {
+                writeText: vi.fn(async () => {
+                    throw new Error('denied');
+                }),
+            },
+        });
+        const { fixture, host } = await renderSettings({
+            bundle: { ...bundle, visibility: 'public' },
+        });
+
+        host.querySelector<HTMLButtonElement>('.copy-link-button')!.click();
+        await settle(fixture);
+
+        const alert = host.querySelector('.copy-error');
+        expect(alert?.getAttribute('role')).toBe('alert');
+        expect(alert?.textContent).toContain('Could not copy the link.');
+        const input = host.querySelector<HTMLInputElement>('#bundle-settings-share-link')!;
+        expect(input.value).toBe(buildAppUrl('/b/bundle-1'));
+        expect(input.readOnly).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('.copy-link-button')?.textContent?.trim())
+            .toBe('Copy link');
     });
 
     it('shows an inline message for a blank bundle name and saves nothing', async () => {

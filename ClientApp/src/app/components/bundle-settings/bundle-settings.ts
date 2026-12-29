@@ -1,7 +1,9 @@
-import { Component, HostListener, OnInit, inject, input, output, signal } from '@angular/core';
+import { Component, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
 
-import { Bundle, Collection } from '../../models/library.model';
+import { Bundle, Collection, CollectionVisibility } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
+import { SignInGateService } from '../../services/sign-in-gate.service';
+import { buildAppUrl } from '../../utils/app-url.utils';
 import { limitReachedMessage } from '../../utils/limits.utils';
 import {
     CreateCollectionFormComponent,
@@ -24,10 +26,14 @@ export class BundleSettingsComponent implements OnInit {
     readonly closed = output<void>();
 
     private readonly library = inject(LibraryService);
+    private readonly gate = inject(SignInGateService);
     protected readonly view = signal<'main' | 'new-collection' | 'pick-collection'>('main');
     protected readonly nameDraft = signal('');
     protected readonly descriptionDraft = signal('');
     protected readonly nameError = signal('');
+    protected readonly visibilityDraft = signal<CollectionVisibility>('private');
+    protected readonly copyState = signal<'idle' | 'copied' | 'failed'>('idle');
+    protected readonly shareLink = computed(() => buildAppUrl(`/b/${this.bundle().id}`));
     protected readonly confirmingDelete = signal(false);
     protected readonly busy = signal(false);
     protected readonly errorMessage = signal('');
@@ -39,6 +45,7 @@ export class BundleSettingsComponent implements OnInit {
         const bundle = this.bundle();
         this.nameDraft.set(bundle.name);
         this.descriptionDraft.set(bundle.description ?? '');
+        this.visibilityDraft.set(bundle.visibility);
     }
 
     protected onNameInput(value: string): void {
@@ -48,6 +55,10 @@ export class BundleSettingsComponent implements OnInit {
 
     protected onDescriptionInput(value: string): void {
         this.descriptionDraft.set(value);
+    }
+
+    protected onVisibilityChange(value: string): void {
+        this.visibilityDraft.set(value === 'public' ? 'public' : 'private');
     }
 
     protected async saveDetails(event?: Event): Promise<void> {
@@ -61,18 +72,37 @@ export class BundleSettingsComponent implements OnInit {
         }
         this.nameError.set('');
         await this.runBusy('Could not save the bundle details. Please try again.', async () => {
+            const visibility = this.visibilityDraft();
+            if (visibility === 'public' && this.bundle().visibility !== 'public') {
+                const outcome = await this.gate.ensureSignedIn('make this bundle public');
+                if (outcome !== 'signed-in') return true;
+            }
             const result = await this.library.updateBundle(this.bundle().id, {
                 name,
                 description: this.descriptionDraft().trim() || null,
+                visibility,
             });
             if (result.status === 'invalid-name') {
                 this.nameError.set('Give the bundle a name.');
                 return true;
             }
             if (result.status !== 'saved') return false;
+            this.copyState.set('idle');
             this.changed.emit();
             return true;
         });
+    }
+
+    protected async copyShareLink(): Promise<void> {
+        try {
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                throw new Error('Clipboard unavailable');
+            }
+            await navigator.clipboard.writeText(this.shareLink());
+            this.copyState.set('copied');
+        } catch {
+            this.copyState.set('failed');
+        }
     }
 
     protected async removeMember(collection: Collection): Promise<void> {

@@ -1,6 +1,6 @@
 begin;
 
-select plan(34);
+select plan(41);
 
 insert into auth.users (id, email, raw_user_meta_data)
 values
@@ -207,7 +207,12 @@ select is(
     'a signed-in reader sees only values of live public collections'
 );
 select is(
-    (select count(*)::integer from public.profiles),
+    (select count(*)::integer from public.profiles
+     where id in (
+         '60000000-0000-0000-0000-0000000000a1',
+         '60000000-0000-0000-0000-0000000000b2',
+         '60000000-0000-0000-0000-0000000000c3'
+     )),
     3,
     'a signed-in reader can select profiles'
 );
@@ -234,6 +239,48 @@ select is(
      where collection_id = '62000000-0000-0000-0000-0000000000a2'),
     0,
     'a private collection inside a public bundle exposes no cell values'
+);
+select is(
+    (select count(*)::integer from public.bundles
+     where id = '61000000-0000-0000-0000-0000000000a1'),
+    1,
+    'a signed-in reader reads a public bundle by id'
+);
+select is(
+    (select name from public.bundles
+     where id = '61000000-0000-0000-0000-0000000000a1'),
+    'Public bundle',
+    'a signed-in reader reads the public bundle fields'
+);
+select is(
+    (select count(*)::integer from public.bundles
+     where id = '61000000-0000-0000-0000-0000000000a2'),
+    0,
+    'a signed-in reader cannot read a private bundle'
+);
+select is(
+    (select count(*)::integer from public.bundles
+     where id = '61000000-0000-0000-0000-0000000000a3'),
+    0,
+    'a signed-in reader cannot read a deleted public bundle'
+);
+select is(
+    (select count(*)::integer from public.collections
+     where bundle_id = '61000000-0000-0000-0000-0000000000a1'),
+    1,
+    'a public bundle lists only its live public member collections'
+);
+select is(
+    (select id::text from public.collections
+     where bundle_id = '61000000-0000-0000-0000-0000000000a1'),
+    '62000000-0000-0000-0000-0000000000a1',
+    'the public bundle member is the public collection'
+);
+select is(
+    (select count(*)::integer from public.collections
+     where id = '62000000-0000-0000-0000-0000000000a2'),
+    0,
+    'a private collection inside a public bundle is not selectable by id'
 );
 
 -- ------------------------------------------------------------------ owner access

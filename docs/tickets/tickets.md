@@ -308,17 +308,19 @@ Design: [Share a collection with a signed-in reader](./share-a-collection-with-a
 
 ## Share a bundle with a signed-in reader
 
+Design: [Share a bundle with a signed-in reader](./share-a-bundle-with-a-signed-in-reader-implementation-design.md)
+
 **Why:** A bundle is shared as one link, and a private list inside a public bundle must stay invisible.
 
 **What to build:** Visibility and the share link in bundle settings (gated for guests), independent of the visibility of each member collection. The `/b/:bundleId` reader view lists only the bundle's public collections as tabs — private members are not readable and never appear, not even as a locked tab — keeps the active tab in the address with fallback to the first, gives each tab the reader's own ephemeral sort/filter in the same read-only layouts, has no editing or export, links to the owner's profile, and returns the same 404 for any bundle not visible to the reader. A signed-out visitor gets the sign-in gate with the bundle link as the return target. Database security tests prove a private collection inside a public bundle is unreadable to a non-owner reader and that the public bundle's public members are readable.
 
 **Blocked by:** Share a collection with a signed-in reader; Bundles and tabs
 
-- [ ] Bundle settings edits visibility (guest gated) and shows the share link with a copy action when public.
-- [ ] `/b/:bundleId` shows only the bundle's public collections as tabs, keeps the active tab in the address with fallback, and offers per-tab ephemeral sort/filter with no editing or export.
-- [ ] A private member collection is unreadable and never appears as a tab to a reader.
-- [ ] A signed-out visitor gets the sign-in gate and lands on the bundle link after signing in; any not-visible bundle shows the same 404.
-- [ ] Database security tests and rendered reader-view tests cover the above.
+- [x] Bundle settings edits visibility (guest gated) and shows the share link with a copy action when public.
+- [x] `/b/:bundleId` shows only the bundle's public collections as tabs, keeps the active tab in the address with fallback, and offers per-tab ephemeral sort/filter with no editing or export.
+- [x] A private member collection is unreadable and never appears as a tab to a reader.
+- [x] A signed-out visitor gets the sign-in gate and lands on the bundle link after signing in; any not-visible bundle shows the same 404.
+- [x] Database security tests and rendered reader-view tests cover the above.
 
 ## Public profile and display name
 

@@ -65,6 +65,7 @@ export type CreateBundleResult =
 export interface UpdateBundleInput {
     name: string;
     description?: string | null;
+    visibility?: CollectionVisibility;
 }
 
 export type UpdateBundleResult =

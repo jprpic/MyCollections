@@ -105,6 +105,7 @@ export class BundlePageComponent {
                 this.currentBundleId = '';
                 this.details.set(null);
                 this.activeId.set(null);
+                this.settingsOpen.set(false);
                 this.notFound.set(true);
                 return;
             }
@@ -116,6 +117,7 @@ export class BundlePageComponent {
             this.currentBundleId = '';
             this.details.set(null);
             this.activeId.set(null);
+            this.settingsOpen.set(false);
             this.loadError.set('Could not load this bundle.');
         }
     }

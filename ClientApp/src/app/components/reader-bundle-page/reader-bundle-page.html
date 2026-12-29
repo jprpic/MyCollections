@@ -1,0 +1,84 @@
+@if (state().kind === 'loading') {
+    <p class="reader-loading" role="status">Loading shared bundle…</p>
+} @else if (state().kind === 'signed-out') {
+    <section class="reader-signed-out">
+        <p class="reader-signed-out-message">Sign in to view this shared bundle.</p>
+        <button type="button" class="reader-sign-in-button" (click)="retry()">Sign in</button>
+    </section>
+} @else if (state().kind === 'not-found') {
+    <app-not-found-page></app-not-found-page>
+} @else if (state().kind === 'error') {
+    <section class="reader-error">
+        <p class="reader-error-message" role="alert">Could not load this shared bundle.</p>
+        <button type="button" class="reader-retry-button" (click)="retry()">Retry</button>
+    </section>
+} @else if (readyDetails(); as details) {
+    <section class="reader-page" aria-labelledby="reader-bundle-title">
+        <header class="reader-bundle-header">
+            <h2 id="reader-bundle-title" class="reader-bundle-name">
+                {{ details.bundle.name }}
+            </h2>
+            @if (details.bundle.description) {
+                <p class="reader-bundle-description">{{ details.bundle.description }}</p>
+            }
+            @if (details.ownerDisplayName) {
+                <p class="reader-bundle-owner">
+                    by <a
+                        class="reader-owner-link"
+                        [routerLink]="['/u', details.ownerId]"
+                    >{{ details.ownerDisplayName }}</a>
+                </p>
+            }
+        </header>
+
+        @if (details.collections.length > 0) {
+            <nav class="bundle-tabs" aria-label="Bundle tabs">
+                @for (member of details.collections; track member.id; let first = $first) {
+                    <a
+                        class="bundle-tab"
+                        [class.active]="activeId() === member.id"
+                        [attr.aria-current]="activeId() === member.id ? 'page' : null"
+                        [routerLink]="tabRoute(details.bundle.id, member.id, first)"
+                    >{{ member.name }}</a>
+                }
+            </nav>
+        }
+
+        @if (tabState().kind === 'loading') {
+            <p class="reader-tab-loading" role="status">Loading collection…</p>
+        } @else if (tabState().kind === 'error') {
+            <section class="reader-tab-error">
+                <p class="reader-tab-error-message" role="alert">
+                    Could not load this collection.
+                </p>
+                <button
+                    type="button"
+                    class="reader-tab-retry-button"
+                    (click)="retryTab()"
+                >Retry</button>
+            </section>
+        } @else if (activeCollection(); as active) {
+            <div class="reader-collection-header">
+                <h3 class="reader-collection-name">{{ active.collection.name }}</h3>
+                @if (active.collection.description) {
+                    <p class="reader-description">{{ active.collection.description }}</p>
+                }
+            </div>
+            <app-collection-grid
+                [columns]="columns()"
+                [entries]="entries()"
+                [viewState]="viewState()"
+                [interactive]="false"
+                emptyMessage="This collection has no entries."
+                [tableLabel]="active.collection.name + ' entries'"
+                (sortRequested)="onSort($event)"
+                (textFilterChanged)="onTextFilter($event.columnId, $event.text)"
+                (enumFilterToggled)="onEnumFilterToggle($event.columnId, $event.valueId)"
+                (filterCleared)="onClearFilter($event)"
+                (allFiltersCleared)="onClearAllFilters()"
+            ></app-collection-grid>
+        } @else if (details.collections.length === 0) {
+            <p class="bundle-public-empty">This bundle has no public collections.</p>
+        }
+    </section>
+}
