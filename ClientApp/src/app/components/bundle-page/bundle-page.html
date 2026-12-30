@@ -34,6 +34,7 @@
                     [class.active]="activeId() === member.id"
                     [attr.aria-current]="activeId() === member.id ? 'page' : null"
                     [routerLink]="tabRoute(view.bundle.id, member.id, first)"
+                    [replaceUrl]="true"
                 >{{ member.name }}</a>
             }
         </nav>

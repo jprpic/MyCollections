@@ -436,6 +436,22 @@ describe('BundlePageComponent', () => {
         expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
     });
 
+    it('replaces the current history entry when switching tabs', async () => {
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1');
+        const navigateSpy = vi.spyOn(router, 'navigateByUrl');
+
+        tabLink(host, 'Wishlist').click();
+        await settle(fixture);
+
+        expect(navigateSpy).toHaveBeenCalled();
+        const extras = navigateSpy.mock.calls[navigateSpy.mock.calls.length - 1][1];
+        expect(extras?.replaceUrl).toBe(true);
+        expect(router.url).toBe('/bundles/bundle-1/collections/collection-2');
+        expect(activeTabLabels(host)).toEqual(['Wishlist']);
+
+        navigateSpy.mockRestore();
+    });
+
     it('closes the phone filter sheet and resets state when switching tabs', async () => {
         isWide.set(false);
         entriesById.set('collection-2', [

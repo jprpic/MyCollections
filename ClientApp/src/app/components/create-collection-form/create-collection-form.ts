@@ -2,14 +2,18 @@ import { NgTemplateOutlet } from '@angular/common';
 import {
     AfterViewInit,
     Component,
+    DestroyRef,
     ElementRef,
     HostListener,
+    OnInit,
+    inject,
     input,
     output,
     signal,
     viewChild,
 } from '@angular/core';
 
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import {
     COLLECTION_PRESETS,
     DEFAULT_PRESET_ID,
@@ -30,7 +34,7 @@ export interface CreateCollectionValues {
     templateUrl: './create-collection-form.html',
     styleUrl: './create-collection-form.css',
 })
-export class CreateCollectionFormComponent implements AfterViewInit {
+export class CreateCollectionFormComponent implements OnInit, AfterViewInit {
     readonly submitting = input(false);
     readonly submitError = input('');
     readonly embedded = input(false);
@@ -41,7 +45,14 @@ export class CreateCollectionFormComponent implements AfterViewInit {
     protected readonly preset = signal<PresetId>(DEFAULT_PRESET_ID);
     protected readonly presetOptions = COLLECTION_PRESETS;
     protected readonly nameError = signal('');
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
+
+    ngOnInit(): void {
+        if (this.embedded()) return;
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
+    }
 
     ngAfterViewInit(): void {
         this.nameInput()?.nativeElement.focus();
@@ -82,9 +93,15 @@ export class CreateCollectionFormComponent implements AfterViewInit {
         this.cancelled.emit();
     }
 
+    protected handleBack(): DialogBackOutcome {
+        if (this.submitting()) return 'stay';
+        this.cancel();
+        return 'close';
+    }
+
     @HostListener('document:keydown.escape')
     protected onEscape(): void {
         if (this.embedded()) return;
-        this.cancel();
+        this.handleBack();
     }
 }

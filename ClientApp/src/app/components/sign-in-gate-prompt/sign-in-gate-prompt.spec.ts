@@ -58,6 +58,11 @@ describe('SignInGatePromptComponent', () => {
         return { fixture, host: fixture.nativeElement as HTMLElement };
     }
 
+    function browserBack(pageState: unknown): void {
+        window.history.replaceState(pageState, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
     function submitLocalSignIn(
         fixture: ComponentFixture<SignInGatePromptComponent>,
         host: HTMLElement,
@@ -222,5 +227,67 @@ describe('SignInGatePromptComponent', () => {
         expect(host.querySelector('.sign-in-gate-error[role="alert"]')?.textContent)
             .toContain('OAuth unavailable');
         expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('arms a Back guard only while a request is active and cancels on Back', () => {
+        const { fixture, host } = render();
+        const pageState = window.history.state;
+
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
+        expect(window.history.state).toEqual(pageState);
+
+        openPrompt();
+        fixture.detectChanges();
+        expect(window.history.state).not.toEqual(pageState);
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(host.querySelector('[role="dialog"]')).toBeNull();
+        expect(window.history.state).toEqual(pageState);
+    });
+
+    it('releases the Back guard when the gate request clears', () => {
+        openPrompt();
+        const { fixture } = render();
+        fixture.detectChanges();
+        const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+
+        request.set(null);
+        fixture.detectChanges();
+
+        expect(backSpy).toHaveBeenCalledOnce();
+        backSpy.mockRestore();
+    });
+
+    it('ignores Back and stays guarded while sign-in is busy', async () => {
+        Object.assign(environment, { localPasswordSignIn: false });
+        let releaseGoogle!: () => void;
+        startGoogleSignIn.mockReturnValueOnce(new Promise<void>((resolve) => {
+            releaseGoogle = resolve;
+        }));
+        openPrompt('publish a bundle');
+        const pageState = window.history.state;
+        const { fixture, host } = render();
+        host.querySelector<HTMLButtonElement>('.sign-in-gate-google')!.click();
+        fixture.detectChanges();
+        const beforeBackState = window.history.state;
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(cancel).not.toHaveBeenCalled();
+        expect(window.history.state).not.toEqual(pageState);
+        expect(window.history.state).not.toEqual(beforeBackState);
+
+        releaseGoogle();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+        request.set(null);
+        fixture.detectChanges();
+        expect(backSpy).toHaveBeenCalledOnce();
+        backSpy.mockRestore();
     });
 });

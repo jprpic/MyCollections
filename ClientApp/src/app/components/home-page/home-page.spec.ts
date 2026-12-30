@@ -621,4 +621,38 @@ describe('HomePageComponent', () => {
             preset: 'empty',
         });
     });
+
+    function browserBack(pageState: unknown): void {
+        window.history.replaceState(pageState, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
+    it('closes the create collection form on Back without writing', async () => {
+        const { fixture, host } = await renderHome();
+        const pageState = window.history.state;
+
+        await openCreateForm(fixture, host);
+        expect(host.querySelector('app-create-collection-form')).not.toBeNull();
+        expect(window.history.state).not.toEqual(pageState);
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-create-collection-form')).toBeNull();
+        expect(library.createCollection).not.toHaveBeenCalled();
+    });
+
+    it('closes the create bundle form on Back without writing', async () => {
+        const { fixture, host } = await renderHome();
+        const pageState = window.history.state;
+
+        await openCreateBundleForm(fixture, host);
+        expect(host.querySelector('app-create-bundle-form')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-create-bundle-form')).toBeNull();
+        expect(library.createBundle).not.toHaveBeenCalled();
+    });
 });

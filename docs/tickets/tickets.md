@@ -435,9 +435,9 @@ Design: [Back button and dialog history](./back-button-and-dialog-history-implem
 
 **Blocked by:** None — can start immediately
 
-- [ ] Browser/phone Back while any dialog is open runs that dialog's back step (confirmation, sub-view, then close) and leaves the URL, collection, bundle tab, and entries unchanged.
-- [ ] Closing a dialog by button, Escape, backdrop, save, or delete removes its sentinel; a later Back returns to the previous screen, not a dead entry.
-- [ ] Stacked dialogs close top-most first (the sign-in gate over a dialog closes only the gate); embedded create collection inside bundle settings is guarded by bundle settings.
-- [ ] Switching bundle tabs in owner or reader view replaces the current history entry; app Back and browser Back return to the previous screen instead of reversing through tabs.
-- [ ] Service specs and rendered dialog/tab specs cover the outcomes; existing Escape, navigation, and back-navigation specs stay green.
-- [ ] Typecheck, unit/rendered specs, and the phone/desktop browser check pass.
+- [x] Browser/phone Back while any dialog is open runs that dialog's back step (confirmation, sub-view, then close) and leaves the URL, collection, bundle tab, and entries unchanged.
+- [x] Closing a dialog by button, Escape, backdrop, save, or delete removes its sentinel; a later Back returns to the previous screen, not a dead entry.
+- [x] Stacked dialogs close top-most first (the sign-in gate over a dialog closes only the gate); embedded create collection inside bundle settings is guarded by bundle settings.
+- [x] Switching bundle tabs in owner or reader view replaces the current history entry; app Back and browser Back return to the previous screen instead of reversing through tabs.
+- [x] Service specs and rendered dialog/tab specs cover the outcomes; existing Escape, navigation, and back-navigation specs stay green.
+- [x] Typecheck, unit/rendered specs, and the phone/desktop browser check pass.

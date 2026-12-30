@@ -2084,4 +2084,98 @@ describe('CollectionPageComponent', () => {
         expect(host.querySelector('app-not-found-page')).toBeNull();
         expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
     });
+
+    function browserBack(pageState: unknown): void {
+        window.history.replaceState(pageState, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
+    it('closes an open row form on browser Back while leaving the route and entries unchanged', async () => {
+        isWide.set(true);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([entryRow('entry-1', { 'column-1': 'Dark Side' })]);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+        const pageState = window.history.state;
+
+        host.querySelector<HTMLButtonElement>('.add-entry-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).not.toBeNull();
+        expect(window.history.state).not.toEqual(pageState);
+
+        browserBack(pageState);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('app-row-form')).toBeNull();
+        expect(router.url).toBe('/collections/collection-1');
+        expect(host.querySelector('.entry-row')?.textContent).toContain('Dark Side');
+    });
+
+    it('steps Back from a column form to the column list and then closes the definition modal', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+        const pageState = window.history.state;
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.column-open-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-column-form')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-column-form')).toBeNull();
+        expect(host.querySelector('.columns-section')).not.toBeNull();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+        expect(window.history.state).not.toEqual(pageState);
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(router.url).toBe('/collections/collection-1');
+        expect(window.history.state).toEqual(pageState);
+    });
+
+    it('cancels the delete confirmation on browser Back without closing the dialog', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        const pageState = window.history.state;
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        host.querySelector<HTMLButtonElement>('.delete-collection-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.collection-delete-confirm')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('.collection-delete-confirm')).toBeNull();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+        expect(library.deleteCollection).not.toHaveBeenCalled();
+        expect(window.history.state).not.toEqual(pageState);
+
+        // A second Back closes the re-armed dialog.
+        browserBack(pageState);
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+    });
+
+    it('removes the dialog sentinel from history when the modal closes in-app', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+
+        host.querySelector<HTMLButtonElement>('.edit-table-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('app-collection-definition-modal')).not.toBeNull();
+
+        host.querySelector<HTMLButtonElement>('.close-button')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-collection-definition-modal')).toBeNull();
+        expect(backSpy).toHaveBeenCalledOnce();
+    });
 });

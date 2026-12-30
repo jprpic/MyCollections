@@ -1,14 +1,18 @@
 import {
     AfterViewInit,
     Component,
+    DestroyRef,
     ElementRef,
     HostListener,
+    OnInit,
+    inject,
     input,
     output,
     signal,
     viewChild,
 } from '@angular/core';
 
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import { capitalizeFirstLetter } from '../../utils/text.utils';
 
 export interface CreateBundleValues {
@@ -22,7 +26,7 @@ export interface CreateBundleValues {
     templateUrl: './create-bundle-form.html',
     styleUrl: './create-bundle-form.css',
 })
-export class CreateBundleFormComponent implements AfterViewInit {
+export class CreateBundleFormComponent implements OnInit, AfterViewInit {
     readonly submitting = input(false);
     readonly submitError = input('');
     readonly submitted = output<CreateBundleValues>();
@@ -30,7 +34,13 @@ export class CreateBundleFormComponent implements AfterViewInit {
     protected readonly name = signal('');
     protected readonly description = signal('');
     protected readonly nameError = signal('');
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
+
+    ngOnInit(): void {
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
+    }
 
     ngAfterViewInit(): void {
         this.nameInput()?.nativeElement.focus();
@@ -66,8 +76,14 @@ export class CreateBundleFormComponent implements AfterViewInit {
         this.cancelled.emit();
     }
 
+    protected handleBack(): DialogBackOutcome {
+        if (this.submitting()) return 'stay';
+        this.cancel();
+        return 'close';
+    }
+
     @HostListener('document:keydown.escape')
     protected onEscape(): void {
-        this.cancel();
+        this.handleBack();
     }
 }

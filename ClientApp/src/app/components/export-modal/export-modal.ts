@@ -1,6 +1,7 @@
 import { Component, DestroyRef, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
 
 import { EntryRow } from '../../models/library.model';
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import { LibraryService } from '../../services/library.service';
 import { PDF_EXPORTER } from '../../services/pdf-exporter';
 import { orderBundleMembers } from '../../utils/bundle.utils';
@@ -48,6 +49,7 @@ export class ExportModalComponent implements OnInit {
 
     private readonly library = inject(LibraryService);
     private readonly exporter = inject(PDF_EXPORTER);
+    private readonly dialogBack = inject(DialogBackService);
     private readonly destroyRef = inject(DestroyRef);
     protected readonly phase = signal<ExportPhase>('loading');
     protected readonly documentTitle = signal('');
@@ -79,12 +81,19 @@ export class ExportModalComponent implements OnInit {
     }
 
     ngOnInit(): void {
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
         void this.load();
     }
 
     protected close(): void {
         if (this.generating()) return;
         this.closed.emit();
+    }
+
+    protected handleBack(): DialogBackOutcome {
+        if (this.generating()) return 'stay';
+        this.close();
+        return 'close';
     }
 
     protected onBackdropClick(event: MouseEvent): void {
@@ -94,7 +103,7 @@ export class ExportModalComponent implements OnInit {
 
     @HostListener('document:keydown.escape')
     protected onEscape(): void {
-        this.close();
+        this.handleBack();
     }
 
     protected columnInputId(collectionId: string, columnId: string): string {

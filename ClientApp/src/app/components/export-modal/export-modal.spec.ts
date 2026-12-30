@@ -289,6 +289,11 @@ describe('ExportModalComponent', () => {
         return host.querySelector<HTMLButtonElement>('.export-confirm-button')!;
     }
 
+    function browserBack(pageState: unknown): void {
+        window.history.replaceState(pageState, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+
     it('loads a collection with all columns checked in column order and exports them', async () => {
         const { fixture, host, closed } = await open(collectionTarget());
 
@@ -568,5 +573,36 @@ describe('ExportModalComponent', () => {
         expect(exporter.generate).not.toHaveBeenCalled();
         expect(createObjectURL).not.toHaveBeenCalled();
         expect(closed).not.toHaveBeenCalled();
+    });
+
+    it('closes the modal on Back while selecting', async () => {
+        const pageState = window.history.state;
+        const { closed } = await open(collectionTarget());
+
+        browserBack(pageState);
+
+        expect(closed).toHaveBeenCalledOnce();
+    });
+
+    it('ignores Back while generating and re-arms the guard', async () => {
+        entries.set('collection-1', manyRows(401));
+        const pageState = window.history.state;
+        const { fixture, host, closed } = await open(collectionTarget());
+
+        confirmButton(host).click();
+        await settle(fixture);
+        const beforeBackState = window.history.state;
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(closed).not.toHaveBeenCalled();
+        expect(window.history.state).not.toEqual(pageState);
+        expect(window.history.state).not.toEqual(beforeBackState);
+
+        await flushAllFrames(fixture);
+        const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+        fixture.destroy();
+        expect(backSpy).toHaveBeenCalledOnce();
     });
 });

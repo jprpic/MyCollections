@@ -1,6 +1,7 @@
 import {
     AfterViewInit,
     Component,
+    DestroyRef,
     ElementRef,
     HostListener,
     OnInit,
@@ -11,6 +12,7 @@ import {
 } from '@angular/core';
 
 import { CellValues, Column } from '../../models/library.model';
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import { LayoutService } from '../../services/layout.service';
 import { buildEntryValues, toDraftValue } from '../../utils/entry-values.utils';
 import { capitalizeFirstLetter } from '../../utils/text.utils';
@@ -34,6 +36,8 @@ export class RowFormComponent implements OnInit, AfterViewInit {
 
     protected readonly layout = inject(LayoutService);
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
 
     protected readonly drafts = signal<Record<string, string | boolean>>({});
     protected readonly fieldErrors = signal<Record<string, string>>({});
@@ -46,6 +50,7 @@ export class RowFormComponent implements OnInit, AfterViewInit {
             initial[column.id] = toDraftValue(column, this.initialValues()[column.id]);
         }
         this.drafts.set(initial);
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
     }
 
     ngAfterViewInit(): void {
@@ -126,13 +131,18 @@ export class RowFormComponent implements OnInit, AfterViewInit {
         this.cancelled.emit();
     }
 
-    @HostListener('document:keydown.escape')
-    protected onEscape(): void {
-        if (this.busy()) return;
+    protected handleBack(): DialogBackOutcome {
+        if (this.busy()) return 'stay';
         if (this.confirmingDelete()) {
             this.confirmingDelete.set(false);
-            return;
+            return 'stay';
         }
         this.cancelled.emit();
+        return 'close';
+    }
+
+    @HostListener('document:keydown.escape')
+    protected onEscape(): void {
+        this.handleBack();
     }
 }

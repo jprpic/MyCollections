@@ -15,6 +15,7 @@ import {
 } from '../../models/library.model';
 import { LibraryService } from '../../services/library.service';
 import { SignInGateOutcome, SignInGateService } from '../../services/sign-in-gate.service';
+import { DialogBackService } from '../../services/dialog-back.service';
 import { buildAppUrl } from '../../utils/app-url.utils';
 import { BundleSettingsComponent } from './bundle-settings';
 
@@ -179,6 +180,11 @@ describe('BundleSettingsComponent', () => {
         host.querySelector<HTMLButtonElement>('.choose-existing-button')!.click();
         fixture.detectChanges();
         await settle(fixture);
+    }
+
+    function browserBack(pageState: unknown): void {
+        window.history.replaceState(pageState, '');
+        window.dispatchEvent(new PopStateEvent('popstate'));
     }
 
     it('renders the dialog with prefilled details and ordered members', async () => {
@@ -565,5 +571,71 @@ describe('BundleSettingsComponent', () => {
         expect(host.querySelector('[role="dialog"]')).not.toBeNull();
         expect(host.querySelector('.settings-error')?.textContent).toContain('Could not save');
         expect(changed).not.toHaveBeenCalled();
+    });
+
+    it('steps Back from a sub-view to main and then closes the dialog', async () => {
+        const pageState = window.history.state;
+        const { fixture, host, closed } = await renderSettings();
+
+        await openAddNewCollection(fixture, host);
+        expect(host.querySelector('app-create-collection-form')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('app-create-collection-form')).toBeNull();
+        expect(host.querySelector('.bundle-details-form')).not.toBeNull();
+        expect(closed).not.toHaveBeenCalled();
+        expect(window.history.state).not.toEqual(pageState);
+
+        await openPickCollection(fixture, host);
+        expect(host.querySelector('.pick-list, .pick-empty')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+        expect(host.querySelector('.bundle-details-form')).not.toBeNull();
+        expect(closed).not.toHaveBeenCalled();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+        expect(closed).toHaveBeenCalledOnce();
+    });
+
+    it('cancels a delete confirmation on Back and keeps the dialog open and guarded', async () => {
+        const pageState = window.history.state;
+        const { fixture, host, closed, deleted } = await renderSettings();
+
+        host.querySelector<HTMLButtonElement>('.delete-bundle-button')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.bundle-delete-confirm')).not.toBeNull();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+
+        expect(host.querySelector('.bundle-delete-confirm')).toBeNull();
+        expect(closed).not.toHaveBeenCalled();
+        expect(deleted).not.toHaveBeenCalled();
+        expect(window.history.state).not.toEqual(pageState);
+
+        browserBack(pageState);
+        fixture.detectChanges();
+        expect(closed).toHaveBeenCalledOnce();
+    });
+
+    it('does not register its own Back guard for the embedded create-collection form', async () => {
+        const pageState = window.history.state;
+        const { fixture, host } = await renderSettings();
+        const service = TestBed.inject(DialogBackService);
+        const guardSpy = vi.spyOn(service, 'guard');
+
+        await openAddNewCollection(fixture, host);
+
+        expect(host.querySelector('app-create-collection-form')).not.toBeNull();
+        expect(guardSpy).not.toHaveBeenCalled();
+
+        browserBack(pageState);
+        fixture.detectChanges();
+        browserBack(pageState);
+        fixture.detectChanges();
     });
 });

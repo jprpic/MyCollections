@@ -1,6 +1,17 @@
-import { Component, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import {
+    Component,
+    DestroyRef,
+    HostListener,
+    OnInit,
+    computed,
+    inject,
+    input,
+    output,
+    signal,
+} from '@angular/core';
 
 import { Bundle, Collection, CollectionVisibility } from '../../models/library.model';
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import { LibraryService } from '../../services/library.service';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { buildAppUrl } from '../../utils/app-url.utils';
@@ -28,6 +39,8 @@ export class BundleSettingsComponent implements OnInit {
 
     private readonly library = inject(LibraryService);
     private readonly gate = inject(SignInGateService);
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
     protected readonly view = signal<'main' | 'new-collection' | 'pick-collection'>('main');
     protected readonly nameDraft = signal('');
     protected readonly descriptionDraft = signal('');
@@ -47,6 +60,7 @@ export class BundleSettingsComponent implements OnInit {
         this.nameDraft.set(bundle.name);
         this.descriptionDraft.set(bundle.description ?? '');
         this.visibilityDraft.set(bundle.visibility);
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
     }
 
     protected onNameInput(value: string): void {
@@ -208,18 +222,23 @@ export class BundleSettingsComponent implements OnInit {
         this.closed.emit();
     }
 
-    @HostListener('document:keydown.escape')
-    protected onEscape(): void {
-        if (this.busy()) return;
+    protected handleBack(): DialogBackOutcome {
+        if (this.busy()) return 'stay';
         if (this.confirmingDelete()) {
             this.confirmingDelete.set(false);
-            return;
+            return 'stay';
         }
         if (this.view() !== 'main') {
             this.backToMain();
-            return;
+            return 'stay';
         }
         this.close();
+        return 'close';
+    }
+
+    @HostListener('document:keydown.escape')
+    protected onEscape(): void {
+        this.handleBack();
     }
 
     private async loadStandaloneCollections(): Promise<void> {

@@ -500,6 +500,24 @@ describe('ReaderBundlePageComponent', () => {
         expect(visibleRowNames(host)).toEqual(['Alpha', 'Beta']);
     });
 
+    it('replaces the current history entry when switching reader tabs', async () => {
+        getPublicBundle.mockResolvedValue(publicBundleDetails());
+        getPublicCollection.mockResolvedValue(publicCollectionDetails('collection-1'));
+        const { fixture, host, router } = await renderAt('/b/bundle-1');
+        const navigateSpy = vi.spyOn(router, 'navigateByUrl');
+
+        tabLink(host, 'Wishlist').click();
+        await settle(fixture);
+
+        expect(navigateSpy).toHaveBeenCalled();
+        const extras = navigateSpy.mock.calls[navigateSpy.mock.calls.length - 1][1];
+        expect(extras?.replaceUrl).toBe(true);
+        expect(router.url).toBe('/b/bundle-1/collections/collection-2');
+        expect(activeTabLabels(host)).toEqual(['Wishlist']);
+
+        navigateSpy.mockRestore();
+    });
+
     it('sorts and filters entries with its own ephemeral state and chips across layouts', async () => {
         isWide.set(true);
         getPublicBundle.mockResolvedValue(publicBundleDetails());

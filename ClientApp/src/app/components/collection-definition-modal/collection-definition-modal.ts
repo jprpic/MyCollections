@@ -1,5 +1,6 @@
 import {
     Component,
+    DestroyRef,
     HostListener,
     OnInit,
     computed,
@@ -19,6 +20,7 @@ import {
     EntryRow,
     UpdateColumnResult,
 } from '../../models/library.model';
+import { DialogBackOutcome, DialogBackService } from '../../services/dialog-back.service';
 import { LibraryService } from '../../services/library.service';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { buildAppUrl } from '../../utils/app-url.utils';
@@ -45,6 +47,8 @@ export class CollectionDefinitionModalComponent implements OnInit {
 
     private readonly library = inject(LibraryService);
     private readonly gate = inject(SignInGateService);
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly columnForm = viewChild(ColumnFormComponent);
 
     protected readonly view = signal<'list' | 'column'>('list');
@@ -68,6 +72,7 @@ export class CollectionDefinitionModalComponent implements OnInit {
         this.nameDraft.set(collection.name);
         this.descriptionDraft.set(collection.description ?? '');
         this.visibilityDraft.set(collection.visibility);
+        this.dialogBack.guard(() => this.handleBack(), this.destroyRef);
     }
 
     protected onVisibilityChange(value: string): void {
@@ -263,18 +268,23 @@ export class CollectionDefinitionModalComponent implements OnInit {
         this.closed.emit();
     }
 
-    @HostListener('document:keydown.escape')
-    protected onEscape(): void {
-        if (this.busy()) return;
+    protected handleBack(): DialogBackOutcome {
+        if (this.busy()) return 'stay';
         if (this.confirmingCollectionDelete() || this.confirmingColumnDeleteId()) {
             this.clearConfirmations();
-            return;
+            return 'stay';
         }
         if (this.view() === 'column') {
-            if (this.columnForm()?.dismissConfirmation()) return;
+            if (this.columnForm()?.dismissConfirmation()) return 'stay';
             this.backToList();
-            return;
+            return 'stay';
         }
         this.close();
+        return 'close';
+    }
+
+    @HostListener('document:keydown.escape')
+    protected onEscape(): void {
+        this.handleBack();
     }
 }

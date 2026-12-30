@@ -1,6 +1,11 @@
-import { Component, HostListener, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, HostListener, effect, inject, signal, untracked } from '@angular/core';
 
 import { environment } from '../../../environments/environment';
+import {
+    DialogBackGuard,
+    DialogBackOutcome,
+    DialogBackService,
+} from '../../services/dialog-back.service';
 import { SignInGateService } from '../../services/sign-in-gate.service';
 import { LocalSignInComponent } from '../local-sign-in/local-sign-in.entry';
 
@@ -16,15 +21,32 @@ export class SignInGatePromptComponent {
     protected readonly localPasswordSignInEnabled = environment.localPasswordSignIn;
     protected readonly busy = signal(false);
     protected readonly errorMessage = signal('');
+    private readonly dialogBack = inject(DialogBackService);
+    private readonly destroyRef = inject(DestroyRef);
+    private dialogBackGuard: DialogBackGuard | null = null;
 
     constructor() {
+        this.destroyRef.onDestroy(() => this.releaseGuard());
         effect(() => {
-            this.gate.request();
+            const request = this.gate.request();
             untracked(() => {
                 this.busy.set(false);
                 this.errorMessage.set('');
+                if (request) this.armGuard();
+                else this.releaseGuard();
             });
         });
+    }
+
+    private armGuard(): void {
+        if (this.dialogBackGuard) return;
+        this.dialogBackGuard = this.dialogBack.guard(() => this.handleBack());
+    }
+
+    private releaseGuard(): void {
+        if (!this.dialogBackGuard) return;
+        this.dialogBackGuard.dispose();
+        this.dialogBackGuard = null;
     }
 
     protected async onSignedIn(): Promise<void> {
@@ -68,9 +90,15 @@ export class SignInGatePromptComponent {
         this.gate.cancel();
     }
 
+    protected handleBack(): DialogBackOutcome {
+        if (this.busy()) return 'stay';
+        this.cancel();
+        return 'close';
+    }
+
     @HostListener('document:keydown.escape')
     protected onEscape(): void {
-        if (!this.gate.request() || this.busy()) return;
-        this.cancel();
+        if (!this.gate.request()) return;
+        this.handleBack();
     }
 }
