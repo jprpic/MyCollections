@@ -151,6 +151,18 @@
         </div>
     }
 } @else {
+    @if (entries().length > 0) {
+        <div class="mobile-filter-toolbar">
+            <button
+                type="button"
+                class="mobile-filter-button"
+                aria-haspopup="dialog"
+                [attr.aria-expanded]="mobileSheetOpen()"
+                (click)="openMobileSheet($event)"
+            >{{ mobileToolbarLabel() }}</button>
+        </div>
+    }
+
     <div class="collection-cards">
         @for (row of visibleEntries(); track row.entry.id) {
             @if (interactive()) {
@@ -176,6 +188,121 @@
             }
         }
     </div>
+
+    @if (mobileSheetOpen()) {
+        <div class="mobile-sheet-backdrop" (click)="onMobileBackdropClick($event)">
+            <section
+                class="mobile-sheet"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="mobile-filter-sheet-title"
+            >
+                <header class="mobile-sheet-header">
+                    <h2 id="mobile-filter-sheet-title">Filter &amp; sort</h2>
+                    <button
+                        #mobileSheetClose
+                        type="button"
+                        class="mobile-sheet-close"
+                        aria-label="Close"
+                        (click)="closeMobileSheet(true)"
+                    >&times;</button>
+                </header>
+
+                <div class="mobile-sheet-body">
+                    @if (columns().length > 0) {
+                        <section class="mobile-sheet-section">
+                            <h3 class="mobile-sheet-section-title">Sort</h3>
+                            <div class="mobile-sort-row">
+                                <label class="mobile-sort-label" for="mobile-sort-select">
+                                    Sort by
+                                </label>
+                                <select
+                                    id="mobile-sort-select"
+                                    class="mobile-sort-select"
+                                    (change)="onMobileSortChange($any($event.target).value)"
+                                >
+                                    @for (column of columns(); track column.id) {
+                                        <option
+                                            [value]="column.id"
+                                            [selected]="effectiveSort()?.columnId === column.id"
+                                        >{{ column.label }}</option>
+                                    }
+                                </select>
+                                <button
+                                    type="button"
+                                    class="mobile-sort-direction"
+                                    (click)="toggleMobileSortDirection()"
+                                >{{ mobileSortDirectionLabel() }}</button>
+                            </div>
+                        </section>
+                    }
+
+                    @if (filterableColumns().length > 0) {
+                        <section class="mobile-sheet-section">
+                            <h3 class="mobile-sheet-section-title">Filters</h3>
+                            @for (column of filterableColumns(); track column.id) {
+                                @if (column.dataType === 'text') {
+                                    <label class="mobile-filter-field">
+                                        <span class="mobile-filter-label">{{ column.label }}</span>
+                                        <input
+                                            class="mobile-text-filter-input"
+                                            type="search"
+                                            autocomplete="off"
+                                            [attr.aria-label]="'Filter ' + column.label"
+                                            [value]="textFilterValue(column.id)"
+                                            (input)="textFilterChanged.emit({
+                                                columnId: column.id,
+                                                text: $any($event.target).value,
+                                            })"
+                                        >
+                                    </label>
+                                } @else if (
+                                    column.dataType === 'enum'
+                                    && (column.enumValues?.length ?? 0) > 0
+                                ) {
+                                    <fieldset class="mobile-enum-filter">
+                                        <legend class="mobile-filter-label">
+                                            {{ column.label }}
+                                        </legend>
+                                        <div class="mobile-enum-filter-options">
+                                            @for (value of column.enumValues; track value.id) {
+                                                <label class="mobile-enum-filter-option">
+                                                    <input
+                                                        type="checkbox"
+                                                        [checked]="isEnumValueSelected(column.id, value.id)"
+                                                        (change)="enumFilterToggled.emit({
+                                                            columnId: column.id,
+                                                            valueId: value.id,
+                                                        })"
+                                                    >
+                                                    <span>{{ value.label }}</span>
+                                                </label>
+                                            }
+                                        </div>
+                                    </fieldset>
+                                }
+                            }
+                        </section>
+                    }
+                </div>
+
+                <footer class="mobile-sheet-footer">
+                    @if (filterChips().length > 0) {
+                        <button
+                            type="button"
+                            class="mobile-clear-filters"
+                            (click)="allFiltersCleared.emit()"
+                        >Clear filters</button>
+                    }
+                    <button
+                        type="button"
+                        class="mobile-sheet-done"
+                        (click)="closeMobileSheet(true)"
+                    >Done</button>
+                </footer>
+            </section>
+        </div>
+    }
 }
 
 @if (entries().length === 0) {

@@ -1,12 +1,14 @@
 import {
     Component,
     DestroyRef,
+    ElementRef,
     computed,
     effect,
     inject,
     input,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 
 import { Column, EntryRow } from '../../models/library.model';
@@ -60,6 +62,7 @@ export class CollectionGridComponent {
     readonly allFiltersCleared = output<void>();
 
     protected readonly layout = inject(LayoutService);
+    protected readonly mobileSheetOpen = signal(false);
     protected readonly openEnumColumnId = signal<string | null>(null);
     protected readonly enumPanelPosition = signal<EnumFilterPanelPosition>({
         left: 0,
@@ -94,10 +97,30 @@ export class CollectionGridComponent {
         && this.visibleEntries().length === 0
         && this.filterChips().length > 0,
     );
+    protected readonly filterableColumns = computed(() =>
+        this.columns().filter((column) =>
+            column.dataType === 'text'
+            || (column.dataType === 'enum' && (column.enumValues?.length ?? 0) > 0),
+        ),
+    );
+    protected readonly mobileToolbarLabel = computed(() => {
+        const base = this.filterableColumns().length > 0 ? 'Filter & sort' : 'Sort';
+        const active = this.filterChips().length;
+        return active > 0 ? `${base} (${active})` : base;
+    });
+    private readonly mobileCollectionId = computed(() =>
+        this.columns()[0]?.collectionId ?? '',
+    );
+    private readonly mobileSheetClose = viewChild<ElementRef<HTMLButtonElement>>(
+        'mobileSheetClose',
+    );
 
     private readonly destroyRef = inject(DestroyRef);
     private panelTrigger: HTMLElement | null = null;
     private detachPanelListeners: (() => void) | null = null;
+    private mobileSheetTrigger: HTMLElement | null = null;
+    private detachMobileSheetListener: (() => void) | null = null;
+    private lastMobileCollectionId: string | null = null;
 
     constructor() {
         effect(() => {
@@ -105,7 +128,78 @@ export class CollectionGridComponent {
                 this.closeEnumFilterPanel();
             }
         });
-        this.destroyRef.onDestroy(() => this.detachEnumPanelListeners());
+        effect(() => {
+            const isWide = this.layout.isWide();
+            const hasEntries = this.entries().length > 0;
+            const collectionId = this.mobileCollectionId();
+            const previousCollectionId = this.lastMobileCollectionId;
+            this.lastMobileCollectionId = collectionId;
+            if (!this.mobileSheetOpen()) return;
+            if (
+                isWide
+                || !hasEntries
+                || (previousCollectionId !== null && previousCollectionId !== collectionId)
+            ) {
+                this.closeMobileSheet(false);
+            }
+        });
+        effect(() => {
+            if (!this.mobileSheetOpen()) return;
+            this.mobileSheetClose()?.nativeElement.focus();
+        });
+        this.destroyRef.onDestroy(() => {
+            this.detachEnumPanelListeners();
+            this.detachMobileSheetListeners();
+        });
+    }
+
+    protected openMobileSheet(event: Event): void {
+        if (this.mobileSheetOpen()) return;
+        this.mobileSheetTrigger = event.currentTarget instanceof HTMLElement
+            ? event.currentTarget
+            : null;
+        this.mobileSheetOpen.set(true);
+        this.attachMobileSheetListeners();
+    }
+
+    protected closeMobileSheet(restoreFocus = false): void {
+        const wasOpen = this.mobileSheetOpen();
+        this.detachMobileSheetListeners();
+        this.mobileSheetOpen.set(false);
+        if (restoreFocus && wasOpen) {
+            this.mobileSheetTrigger?.focus();
+        }
+        this.mobileSheetTrigger = null;
+    }
+
+    protected onMobileBackdropClick(event: MouseEvent): void {
+        if (event.target !== event.currentTarget) return;
+        this.closeMobileSheet(true);
+    }
+
+    protected onMobileSortChange(columnId: string): void {
+        const current = this.effectiveSort();
+        if (current && current.columnId === columnId) return;
+        if (!this.columns().some((column) => column.id === columnId)) return;
+        this.sortRequested.emit(columnId);
+    }
+
+    private attachMobileSheetListeners(): void {
+        this.detachMobileSheetListeners();
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            this.closeMobileSheet(true);
+        };
+        document.addEventListener('keydown', onKeyDown);
+        this.detachMobileSheetListener = () => {
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }
+
+    private detachMobileSheetListeners(): void {
+        this.detachMobileSheetListener?.();
+        this.detachMobileSheetListener = null;
     }
 
     protected ariaSort(column: Column): 'ascending' | 'descending' | 'none' {
@@ -135,6 +229,16 @@ export class CollectionGridComponent {
 
     protected isEnumFilterOpen(columnId: string): boolean {
         return this.openEnumColumn()?.id === columnId;
+    }
+
+    protected mobileSortDirectionLabel(): string {
+        const sort = this.effectiveSort();
+        return sort && sort.direction === 'desc' ? 'Descending ↓' : 'Ascending ↑';
+    }
+
+    protected toggleMobileSortDirection(): void {
+        const sort = this.effectiveSort();
+        if (sort) this.sortRequested.emit(sort.columnId);
     }
 
     protected toggleEnumFilterPanel(event: Event, column: Column): void {

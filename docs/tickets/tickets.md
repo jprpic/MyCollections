@@ -418,12 +418,12 @@ Design: [Filters and sort on phones](./filters-and-sort-on-phones-implementation
 
 **Blocked by:** None — can start immediately
 
-- [ ] On phones with entries, the toolbar opens a bottom sheet exposing sorting and every text/enum filter; without entries it is hidden; wide screens have no toolbar or sheet.
-- [ ] Changing Sort by sorts cards by that column ascending; the direction toggle flips ascending/descending; the sheet stays open and reflects the resolved sort.
-- [ ] Text filters match case-insensitively by starts-with and enum filters multi-select live; filters combine with AND, show chips with counts, and Clear filters clears filters while keeping sort.
-- [ ] Done, close, backdrop, Escape, resize to wide, and tab/collection changes close the sheet; state remains ephemeral and resets as before.
-- [ ] Rendered owner and reader specs cover the phone toolbar and sheet; existing wide-screen sort/filter and phone-card specs stay green.
-- [ ] Typecheck, unit/rendered specs, and the phone browser check pass.
+- [x] On phones with entries, the toolbar opens a bottom sheet exposing sorting and every text/enum filter; without entries it is hidden; wide screens have no toolbar or sheet.
+- [x] Changing Sort by sorts cards by that column ascending; the direction toggle flips ascending/descending; the sheet stays open and reflects the resolved sort.
+- [x] Text filters match case-insensitively by starts-with and enum filters multi-select live; filters combine with AND, show chips with counts, and Clear filters clears filters while keeping sort.
+- [x] Done, close, backdrop, Escape, resize to wide, and tab/collection changes close the sheet; state remains ephemeral and resets as before.
+- [x] Rendered owner and reader specs cover the phone toolbar and sheet; existing wide-screen sort/filter and phone-card specs stay green.
+- [x] Typecheck, unit/rendered specs, and the phone browser check pass.
 
 ## Back button and dialog history
 

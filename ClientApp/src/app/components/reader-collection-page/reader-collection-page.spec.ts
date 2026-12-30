@@ -137,11 +137,11 @@ describe('ReaderCollectionPageComponent', () => {
 
     function typeInto(
         fixture: ComponentFixture<TestReaderHostComponent>,
-        element: HTMLInputElement,
+        element: HTMLInputElement | HTMLSelectElement,
         value: string,
     ): void {
         element.value = value;
-        element.dispatchEvent(new Event('input'));
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input'));
         fixture.detectChanges();
     }
 
@@ -200,6 +200,117 @@ describe('ReaderCollectionPageComponent', () => {
         return Array.from(host.querySelectorAll('.entry-card .entry-card-headline'))
             .map((element) => element.textContent?.trim() ?? '');
     }
+
+    function mobileToolbarButton(host: HTMLElement): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('.mobile-filter-button')!;
+    }
+
+    async function openMobileSheet(
+        fixture: ComponentFixture<TestReaderHostComponent>,
+        host: HTMLElement,
+    ): Promise<HTMLElement> {
+        mobileToolbarButton(host).click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return host.querySelector<HTMLElement>('.mobile-sheet')!;
+    }
+
+    function mobileSortSelect(host: HTMLElement): HTMLSelectElement {
+        return host.querySelector<HTMLSelectElement>('.mobile-sort-select')!;
+    }
+
+    function mobileDirectionButton(host: HTMLElement): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('.mobile-sort-direction')!;
+    }
+
+    function mobileTextFilter(host: HTMLElement, label: string): HTMLInputElement {
+        return host.querySelector<HTMLInputElement>(
+            `input.mobile-text-filter-input[aria-label="Filter ${label}"]`,
+        )!;
+    }
+
+    function mobileEnumOption(host: HTMLElement, label: string): HTMLInputElement {
+        const option = Array.from(host.querySelectorAll<HTMLElement>('.mobile-enum-filter-option'))
+            .find((element) => element.textContent?.trim() === label)!;
+        return option.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    it('sorts and filters read-only cards from the phone sheet with its own ephemeral state', async () => {
+        isWide.set(false);
+        getPublicCollection.mockResolvedValue(publicDetails({
+            entries: [
+                entryRow('entry-1', { 'column-1': 'Dark Side', 'column-2': 'm' }),
+                entryRow('entry-2', { 'column-1': 'dark moon', 'column-2': 'vg' }),
+                entryRow('entry-3', { 'column-1': 'Wish', 'column-2': 'm' }),
+                entryRow('entry-4', { 'column-1': 'Darker', 'column-2': 'm' }),
+            ],
+        }));
+        const { fixture, host } = await renderAt('/c/collection-1');
+
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort');
+        expect(cardHeadlines(host)).toEqual(['dark moon', 'Dark Side', 'Darker', 'Wish']);
+        expect(host.querySelectorAll('.entry-card button')).toHaveLength(0);
+
+        const sheet = await openMobileSheet(fixture, host);
+        expect(document.activeElement).toBe(sheet.querySelector('.mobile-sheet-close'));
+
+        typeInto(fixture, mobileSortSelect(host), 'column-2');
+        expect(cardHeadlines(host)).toEqual(['Dark Side', 'Wish', 'Darker', 'dark moon']);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Ascending ↑');
+
+        mobileDirectionButton(host).click();
+        fixture.detectChanges();
+        expect(cardHeadlines(host)).toEqual(['dark moon', 'Dark Side', 'Wish', 'Darker']);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Descending ↓');
+
+        typeInto(fixture, mobileTextFilter(host, 'Name'), 'dark');
+        expect(cardHeadlines(host)).toEqual(['dark moon', 'Dark Side', 'Darker']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+
+        setCheckbox(fixture, mobileEnumOption(host, 'M'), true);
+        expect(cardHeadlines(host)).toEqual(['Dark Side', 'Darker']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(2);
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort (2)');
+
+        const cards = Array.from(host.querySelectorAll<HTMLElement>('.entry-card'));
+        expect(cards.every((card) => card.tagName === 'DIV')).toBe(true);
+        cards[0].dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        fixture.detectChanges();
+        expect(host.querySelector('app-row-form')).toBeNull();
+
+        host.querySelector<HTMLButtonElement>('.mobile-clear-filters')!.click();
+        fixture.detectChanges();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(cardHeadlines(host)).toHaveLength(4);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Descending ↓');
+    });
+
+    it('closes the phone sheet and resets state when the collection id changes', async () => {
+        isWide.set(false);
+        getPublicCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-2'
+                ? publicDetails({
+                    id: 'collection-2',
+                    name: 'Books',
+                    description: null,
+                    entries: [entryRow('entry-9', { 'column-1': 'Delta' })],
+                })
+                : publicDetails(),
+        );
+        const { fixture, host, router } = await renderAt('/c/collection-1');
+
+        await openMobileSheet(fixture, host);
+        typeInto(fixture, mobileTextFilter(host, 'Name'), 'dark');
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+
+        await router.navigateByUrl('/c/collection-2');
+        await settle(fixture);
+
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(cardHeadlines(host)).toEqual(['Delta']);
+    });
 
     it('loads a shared collection read-only with its name, description, owner, and table', async () => {
         isWide.set(true);

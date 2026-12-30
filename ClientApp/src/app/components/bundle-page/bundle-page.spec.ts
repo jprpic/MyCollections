@@ -436,6 +436,44 @@ describe('BundlePageComponent', () => {
         expect(host.querySelector('.collection-name')?.textContent).toContain('Vinyls');
     });
 
+    it('closes the phone filter sheet and resets state when switching tabs', async () => {
+        isWide.set(false);
+        entriesById.set('collection-2', [
+            entryRow('collection-2', 'entry-1', 'Beta'),
+            entryRow('collection-2', 'entry-2', 'Alpha'),
+        ]);
+        entriesById.set('collection-3', [
+            entryRow('collection-3', 'entry-3', 'Delta'),
+            entryRow('collection-3', 'entry-4', 'Gamma'),
+        ]);
+        const { fixture, host, router } = await renderAt('/bundles/bundle-1/collections/collection-2');
+
+        const toolbar = host.querySelector<HTMLButtonElement>('.mobile-filter-button')!;
+        expect(toolbar.textContent?.trim()).toBe('Filter & sort');
+        toolbar.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        const filter = host.querySelector<HTMLInputElement>(
+            'input.mobile-text-filter-input[aria-label="Filter Name"]',
+        )!;
+        typeInto(fixture, filter, 'b');
+        expect(Array.from(host.querySelectorAll('.entry-card .entry-card-headline'))
+            .map((element) => element.textContent?.trim())).toEqual(['Beta']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+
+        tabLink(host, 'Favourites').click();
+        await settle(fixture);
+
+        expect(router.url).toBe('/bundles/bundle-1/collections/collection-3');
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(Array.from(host.querySelectorAll('.entry-card .entry-card-headline'))
+            .map((element) => element.textContent?.trim())).toEqual(['Delta', 'Gamma']);
+    });
+
     it('resets sort and filter when switching tabs', async () => {
         isWide.set(true);
         entriesById.set('collection-2', [

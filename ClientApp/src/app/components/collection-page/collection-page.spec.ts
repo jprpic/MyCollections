@@ -1377,6 +1377,306 @@ describe('CollectionPageComponent', () => {
         expect(visibleRowNames(host)).toEqual(['Dark Side']);
     });
 
+    function mobileToolbarButton(host: HTMLElement): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('.mobile-filter-button')!;
+    }
+
+    async function openMobileSheet(
+        fixture: ComponentFixture<TestHostComponent>,
+        host: HTMLElement,
+    ): Promise<HTMLElement> {
+        mobileToolbarButton(host).click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return host.querySelector<HTMLElement>('.mobile-sheet')!;
+    }
+
+    function mobileSortSelect(host: HTMLElement): HTMLSelectElement {
+        return host.querySelector<HTMLSelectElement>('.mobile-sort-select')!;
+    }
+
+    function mobileDirectionButton(host: HTMLElement): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('.mobile-sort-direction')!;
+    }
+
+    function mobileTextFilter(host: HTMLElement, label: string): HTMLInputElement {
+        return host.querySelector<HTMLInputElement>(
+            `input.mobile-text-filter-input[aria-label="Filter ${label}"]`,
+        )!;
+    }
+
+    function mobileEnumOption(host: HTMLElement, label: string): HTMLInputElement {
+        const option = Array.from(host.querySelectorAll<HTMLElement>('.mobile-enum-filter-option'))
+            .find((element) => element.textContent?.trim() === label)!;
+        return option.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    it('shows the phone toolbar with entries only, hides it when empty, and uses Sort when nothing is filterable', async () => {
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        isWide.set(false);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort');
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+
+        isWide.set(true);
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-filter-button')).toBeNull();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+
+        const numericDetails: CollectionDetails = {
+            collection: collectionDetails().collection,
+            columns: [
+                {
+                    ...nameColumn,
+                    label: 'Year',
+                    dataType: 'number',
+                },
+            ],
+        };
+        library.getCollection.mockResolvedValue(numericDetails);
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 1973 }),
+        ]);
+        isWide.set(false);
+        await router.navigateByUrl('/');
+        await settle(fixture);
+        await router.navigateByUrl('/collections/collection-1');
+        await settle(fixture);
+
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Sort');
+        const sheet = await openMobileSheet(fixture, host);
+        expect(sheet.querySelectorAll('.mobile-sheet-section-title'))
+            .toHaveLength(1);
+        expect(sheet.querySelector('.mobile-sheet-section-title')?.textContent?.trim())
+            .toBe('Sort');
+        expect(sheet.querySelector('.mobile-text-filter-input')).toBeNull();
+        expect(sheet.querySelector('.mobile-enum-filter')).toBeNull();
+
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([]);
+        await router.navigateByUrl('/');
+        await settle(fixture);
+        await router.navigateByUrl('/collections/collection-1');
+        await settle(fixture);
+
+        expect(host.querySelector('.mobile-filter-button')).toBeNull();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+    });
+
+    it('opens the phone filter and sort sheet with sort controls, filters, and focus inside', async () => {
+        isWide.set(false);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        const sheet = await openMobileSheet(fixture, host);
+
+        expect(sheet.getAttribute('role')).toBe('dialog');
+        expect(sheet.getAttribute('aria-modal')).toBe('true');
+        expect(host.querySelector('#mobile-filter-sheet-title')?.textContent)
+            .toBe('Filter & sort');
+        expect(document.activeElement).toBe(sheet.querySelector('.mobile-sheet-close'));
+
+        const select = mobileSortSelect(host);
+        expect(Array.from(select.options).map((option) => option.value))
+            .toEqual(['column-1', 'column-2', 'column-3']);
+        expect(Array.from(select.options).map((option) => option.textContent?.trim()))
+            .toEqual(['Name', 'Artist', 'Condition']);
+        expect(select.value).toBe('column-1');
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Ascending ↑');
+        expect(mobileTextFilter(host, 'Name')).not.toBeNull();
+        expect(mobileTextFilter(host, 'Artist')).not.toBeNull();
+        expect(Array.from(sheet.querySelectorAll('.mobile-enum-filter-option'))
+            .map((option) => option.textContent?.trim())).toEqual(['M', 'VG']);
+        expect(sheet.querySelector('.mobile-clear-filters')).toBeNull();
+        expect(sheet.querySelector('.mobile-sheet-done')?.textContent?.trim()).toBe('Done');
+    });
+
+    it('sorts cards from the phone sheet, flips direction, and keeps the sheet open', async () => {
+        isWide.set(false);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Beta', 'column-2': 'Zed' }),
+            entryRow('entry-2', { 'column-1': 'Alpha', 'column-2': 'Amy' }),
+            entryRow('entry-3', { 'column-1': 'Gamma', 'column-2': 'Bob' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+        expect(cardHeadlines(host)).toEqual(['Alpha', 'Beta', 'Gamma']);
+
+        await openMobileSheet(fixture, host);
+        typeInto(fixture, mobileSortSelect(host), 'column-2');
+
+        expect(cardHeadlines(host)).toEqual(['Alpha', 'Gamma', 'Beta']);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Ascending ↑');
+        expect(mobileSortSelect(host).value).toBe('column-2');
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        mobileDirectionButton(host).click();
+        fixture.detectChanges();
+
+        expect(cardHeadlines(host)).toEqual(['Beta', 'Gamma', 'Alpha']);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Descending ↓');
+        expect(mobileSortSelect(host).value).toBe('column-2');
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        typeInto(fixture, mobileSortSelect(host), 'column-1');
+
+        expect(cardHeadlines(host)).toEqual(['Alpha', 'Beta', 'Gamma']);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Ascending ↑');
+    });
+
+    it('applies phone text and enum filters live with AND, chips and count, and clears filters keeping sort', async () => {
+        isWide.set(false);
+        library.getCollection.mockResolvedValue(detailsWithCondition());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-3': 'm' }),
+            entryRow('entry-2', { 'column-1': 'dark moon', 'column-3': 'vg' }),
+            entryRow('entry-3', { 'column-1': 'Wish', 'column-3': 'm' }),
+            entryRow('entry-4', { 'column-1': 'Darker', 'column-3': 'm' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        await openMobileSheet(fixture, host);
+        mobileDirectionButton(host).click();
+        fixture.detectChanges();
+        expect(cardHeadlines(host)).toEqual(['Wish', 'Darker', 'Dark Side', 'dark moon']);
+
+        typeInto(fixture, mobileTextFilter(host, 'Name'), 'dark');
+        expect(cardHeadlines(host)).toEqual(['Darker', 'Dark Side', 'dark moon']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(host.querySelector('.filter-chip-label')?.textContent)
+            .toContain('Name: starts with "dark"');
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort (1)');
+
+        setCheckbox(fixture, mobileEnumOption(host, 'M'), true);
+        expect(cardHeadlines(host)).toEqual(['Darker', 'Dark Side']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(2);
+        expect(Array.from(host.querySelectorAll('.filter-chip-label'))
+            .map((label) => label.textContent?.trim()))
+            .toEqual(['Name: starts with "dark"', 'Condition: M']);
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort (2)');
+        expect(mobileTextFilter(host, 'Name').value).toBe('dark');
+
+        host.querySelector<HTMLButtonElement>('.mobile-clear-filters')!.click();
+        fixture.detectChanges();
+
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(cardHeadlines(host)).toEqual(['Wish', 'Darker', 'Dark Side', 'dark moon']);
+        expect(mobileTextFilter(host, 'Name').value).toBe('');
+        expect(mobileEnumOption(host, 'M').checked).toBe(false);
+        expect(mobileDirectionButton(host).textContent?.trim()).toBe('Descending ↓');
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort');
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+    });
+
+    it('closes the phone sheet with Done, close, Escape, and backdrop and restores trigger focus', async () => {
+        isWide.set(false);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        await openMobileSheet(fixture, host);
+        host.querySelector<HTMLButtonElement>('.mobile-sheet-done')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(document.activeElement).toBe(mobileToolbarButton(host));
+
+        await openMobileSheet(fixture, host);
+        host.querySelector<HTMLButtonElement>('.mobile-sheet-close')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(document.activeElement).toBe(mobileToolbarButton(host));
+
+        await openMobileSheet(fixture, host);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(document.activeElement).toBe(mobileToolbarButton(host));
+
+        await openMobileSheet(fixture, host);
+        host.querySelector<HTMLElement>('.mobile-sheet')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        host.querySelector<HTMLElement>('.mobile-sheet-backdrop')!.click();
+        fixture.detectChanges();
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(document.activeElement).toBe(mobileToolbarButton(host));
+    });
+
+    it('closes the phone sheet on resize to wide and keeps the same view state in the table', async () => {
+        isWide.set(false);
+        library.getCollection.mockResolvedValue(collectionDetails());
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side', 'column-2': 'Zed' }),
+            entryRow('entry-2', { 'column-1': 'Wish You Were Here', 'column-2': 'Amy' }),
+            entryRow('entry-3', { 'column-1': 'Darker', 'column-2': 'Bob' }),
+        ]);
+        const { fixture, host } = await renderAt('/collections/collection-1');
+
+        await openMobileSheet(fixture, host);
+        typeInto(fixture, mobileSortSelect(host), 'column-2');
+        typeInto(fixture, mobileTextFilter(host, 'Name'), 'dark');
+        expect(cardHeadlines(host)).toEqual(['Darker', 'Dark Side']);
+
+        isWide.set(true);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelector('.mobile-filter-button')).toBeNull();
+        expect(visibleRowNames(host)).toEqual(['Darker', 'Dark Side']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(headerAt(host, 1).getAttribute('aria-sort')).toBe('ascending');
+    });
+
+    it('closes the phone sheet when entries empty on refresh and when the collection changes', async () => {
+        isWide.set(false);
+        library.getCollection.mockImplementation(async (collectionId) =>
+            collectionId === 'collection-2'
+                ? collectionDetails('collection-2', 'Books', null)
+                : collectionDetails(),
+        );
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        const { fixture, host, router } = await renderAt('/collections/collection-1');
+
+        await openMobileSheet(fixture, host);
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        library.listEntries.mockResolvedValueOnce([]);
+        refreshVersion.set(1);
+        fixture.detectChanges();
+        await settle(fixture);
+
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelector('.mobile-filter-button')).toBeNull();
+
+        library.listEntries.mockResolvedValue([
+            entryRow('entry-1', { 'column-1': 'Dark Side' }),
+        ]);
+        await router.navigateByUrl('/collections/collection-2');
+        await settle(fixture);
+        await openMobileSheet(fixture, host);
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        await router.navigateByUrl('/collections/collection-1');
+        await settle(fixture);
+
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+    });
+
     function bundledDetails(collectionId: string, name: string, position: number): CollectionDetails {
         const details = collectionDetails(collectionId, name);
         return {

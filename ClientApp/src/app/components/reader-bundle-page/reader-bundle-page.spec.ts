@@ -203,11 +203,11 @@ describe('ReaderBundlePageComponent', () => {
 
     function typeInto(
         fixture: ComponentFixture<TestReaderHostComponent>,
-        element: HTMLInputElement,
+        element: HTMLInputElement | HTMLSelectElement,
         value: string,
     ): void {
         element.value = value;
-        element.dispatchEvent(new Event('input'));
+        element.dispatchEvent(new Event(element instanceof HTMLSelectElement ? 'change' : 'input'));
         fixture.detectChanges();
     }
 
@@ -281,6 +281,68 @@ describe('ReaderBundlePageComponent', () => {
         return Array.from(host.querySelectorAll('.entry-card .entry-card-headline'))
             .map((element) => element.textContent?.trim() ?? '');
     }
+
+    function mobileToolbarButton(host: HTMLElement): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('.mobile-filter-button')!;
+    }
+
+    async function openMobileSheet(
+        fixture: ComponentFixture<TestReaderHostComponent>,
+        host: HTMLElement,
+    ): Promise<HTMLElement> {
+        mobileToolbarButton(host).click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        return host.querySelector<HTMLElement>('.mobile-sheet')!;
+    }
+
+    function mobileTextFilter(host: HTMLElement, label: string): HTMLInputElement {
+        return host.querySelector<HTMLInputElement>(
+            `input.mobile-text-filter-input[aria-label="Filter ${label}"]`,
+        )!;
+    }
+
+    it('sorts and filters cards from the phone sheet and closes it on tab switch', async () => {
+        isWide.set(false);
+        getPublicBundle.mockResolvedValue(publicBundleDetails());
+        getPublicCollection.mockImplementation(async (collectionId) => {
+            if (collectionId === 'collection-2') {
+                return publicCollectionDetails('collection-2', {
+                    entries: [
+                        entryRow('collection-2', 'entry-3', 'Delta', 'vg'),
+                        entryRow('collection-2', 'entry-4', 'Gamma', 'vg'),
+                    ],
+                });
+            }
+            return publicCollectionDetails('collection-1', {
+                entries: [
+                    entryRow('collection-1', 'entry-1', 'Beta', 'm'),
+                    entryRow('collection-1', 'entry-2', 'Alpha', 'm'),
+                ],
+            });
+        });
+        const { fixture, host, router } = await renderAt('/b/bundle-1');
+
+        expect(mobileToolbarButton(host).textContent?.trim()).toBe('Filter & sort');
+        expect(cardHeadlines(host)).toEqual(['Alpha', 'Beta']);
+
+        const sheet = await openMobileSheet(fixture, host);
+        expect(document.activeElement).toBe(sheet.querySelector('.mobile-sheet-close'));
+
+        typeInto(fixture, mobileTextFilter(host, 'Name'), 'b');
+        expect(cardHeadlines(host)).toEqual(['Beta']);
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(1);
+        expect(host.querySelector('.mobile-sheet')).not.toBeNull();
+
+        tabLink(host, 'Wishlist').click();
+        await settle(fixture);
+
+        expect(router.url).toBe('/b/bundle-1/collections/collection-2');
+        expect(host.querySelector('.mobile-sheet')).toBeNull();
+        expect(host.querySelectorAll('.filter-chip')).toHaveLength(0);
+        expect(cardHeadlines(host)).toEqual(['Delta', 'Gamma']);
+    });
 
     it('loads a shared bundle read-only with public tabs and the first tab active', async () => {
         isWide.set(true);
