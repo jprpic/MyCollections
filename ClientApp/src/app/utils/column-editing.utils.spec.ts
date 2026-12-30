@@ -162,13 +162,13 @@ describe('column-editing.utils', () => {
         expect(columnTypeLabel('decimal')).toBe('Decimal');
         expect(columnTypeLabel('date')).toBe('Date');
         expect(columnTypeLabel('bool')).toBe('Yes/No');
-        expect(columnTypeLabel('enum')).toBe('Enum');
+        expect(columnTypeLabel('enum')).toBe('Choices');
 
         expect(COLUMN_CREATE_TYPES).toEqual([
             { dataType: 'text', label: 'Text' },
             { dataType: 'number', label: 'Number' },
             { dataType: 'decimal', label: 'Decimal' },
-            { dataType: 'enum', label: 'Enum' },
+            { dataType: 'enum', label: 'Choices' },
             { dataType: 'date', label: 'Date' },
             { dataType: 'bool', label: 'Yes/No' },
         ]);

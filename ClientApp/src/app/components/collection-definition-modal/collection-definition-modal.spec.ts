@@ -625,7 +625,7 @@ describe('CollectionDefinitionModalComponent', () => {
         return Array.from(host.querySelectorAll<HTMLInputElement>('.value-label-input'));
     }
 
-    it('shows Enum in the column list and passes entries into the values editor', async () => {
+    it('shows Choices in the column list and passes entries into the values editor', async () => {
         const { fixture, host } = await renderModal({
             columns: [...defaultColumns, conditionColumn],
             entries: [
@@ -635,12 +635,12 @@ describe('CollectionDefinitionModalComponent', () => {
         });
 
         expect(columnRows(host)[3].querySelector('.column-type')?.textContent?.trim())
-            .toBe('Enum');
+            .toBe('Choices');
 
         columnRows(host)[3].querySelector<HTMLButtonElement>('.column-open-button')!.click();
         fixture.detectChanges();
 
-        expect(host.querySelector('.readonly-type-value')?.textContent).toContain('Enum');
+        expect(host.querySelector('.readonly-type-value')?.textContent).toContain('Choices');
         expect(enumValueInputs(host).map((input) => input.value)).toEqual(['M', 'VG']);
 
         enumValueRows(host)[0].querySelector<HTMLButtonElement>('.value-delete-button')!.click();

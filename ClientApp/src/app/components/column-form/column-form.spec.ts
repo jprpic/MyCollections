@@ -83,7 +83,7 @@ describe('ColumnFormComponent', () => {
         expect(Array.from(select.options).map((option) => option.value))
             .toEqual(['text', 'number', 'decimal', 'enum', 'date', 'bool']);
         expect(Array.from(select.options).map((option) => option.textContent?.trim()))
-            .toEqual(['Text', 'Number', 'Decimal', 'Enum', 'Date', 'Yes/No']);
+            .toEqual(['Text', 'Number', 'Decimal', 'Choices', 'Date', 'Yes/No']);
     });
 
     it('emits the trimmed label and chosen type on a valid create save', async () => {
@@ -147,6 +147,13 @@ describe('ColumnFormComponent', () => {
             dataType: 'number',
             enumValues: null,
         });
+    });
+
+    it('does not focus any input when opening an edit form', async () => {
+        const { host } = await renderForm({ column: column() });
+
+        expect(document.activeElement).not.toBe(host.querySelector('#column-form-label'));
+        expect(host.contains(document.activeElement)).toBe(false);
     });
 
     it('emits back from the back arrow and ignores it while busy', async () => {
@@ -271,7 +278,7 @@ describe('ColumnFormComponent', () => {
 
         expect(host.querySelector('h3')?.textContent).toContain('Edit column');
         expect(host.querySelector('#column-form-type')).toBeNull();
-        expect(host.querySelector('.readonly-type-value')?.textContent).toContain('Enum');
+        expect(host.querySelector('.readonly-type-value')?.textContent).toContain('Choices');
         expect(valueInputs(host).map((input) => input.value)).toEqual(['M', 'VG']);
         expect(valueInputs(host).map((input) => input.getAttribute('aria-label')))
             .toEqual(['Value 1 label', 'Value 2 label']);

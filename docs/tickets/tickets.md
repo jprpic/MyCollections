@@ -387,3 +387,57 @@ Design: [PDF export with column selection](./pdf-export-with-column-selection-im
 - [x] Export includes every entry regardless of filters, applies the collection's current or default sort, and a bundle export prints one page-broken section per collection in tab order whatever its visibility.
 - [x] Large collections are formatted in chunks with visible progress while dismissal is disabled; the print view, its routes, and print CSS are removed.
 - [x] Unit and rendered specs cover the pure export helpers, the PDF definition, the download helper, and the modal flows; the pdfmake chunk is lazy-loaded.
+
+## Form and enum UX polish
+
+Design: [Form and enum UX polish](./form-and-enum-ux-polish-implementation-design.md)
+
+**Why:** Opening an entry or a column to edit immediately focuses the first input, `Enum` is jargon for non-technical users, and editing an enum column breaks the modal width on narrow phones.
+
+**What to build:** Auto-focus the first field only on create (Add entry, Add column) and never on edit. Rename the user-facing enum type label to `Allowed values` while the stored type stays `enum`, falling back to `Choices` only if the longer label visibly squeezes the column list at 360px. Contain the collection definition modal and its enum value editor on phone widths: `min-width: 0` through the dialog and grid/flex chain, tighter mobile dialog padding, and per-value up/down/delete actions placed beneath the label input on narrow screens.
+
+**Out of scope:** the dropdown restyle (custom chevron and content-sized selects) is dropped for now and tracked in [feedback](../features/feedback.md).
+
+**Blocked by:** None — can start immediately
+
+- [x] Opening Add entry still focuses the first field; opening Edit entry focuses no input.
+- [x] Adding a column still focuses its label; editing a column focuses no input.
+- [x] The enum type is labelled `Allowed values` in the type select, column list badge, and read-only column type (fallback `Choices` only if it squeezes the column list at 360px); stored type, order, ids, and sync payloads are unchanged.
+- [x] Editing an enum column at 360–384px fits the phone viewport with no horizontal overflow, usable label inputs, actions beneath each input, and reachable Add value/Save; wide layout is unchanged.
+- [x] Typecheck, unit/rendered specs, and the browser layout check pass.
+
+Implementation note: the browser layout check at 360px showed `Allowed values` truncated the `Condition` column name in the list (`nameScroll` 70px vs rendered 31.8px), so the agreed fallback `Choices` is used in `COLUMN_CREATE_TYPES` and `columnTypeLabels`; the name then fits (70.4px) with no other change.
+
+## Filters and sort on phones
+
+Design: [Filters and sort on phones](./filters-and-sort-on-phones-implementation-design.md)
+
+**Why:** Sort and filter controls exist only in the wide-screen table header, so on phones — where entries render as cards — a user cannot filter or change the sort at all.
+
+**What to build:** A phone-only toolbar above the cards in the shared collection grid, shown when entries exist. Its button (`Filter & sort`, or `Sort` when no column is filterable, with the active filter count) opens a bottom sheet with a Sort by select for every column, an ascending/descending toggle, the same text starts-with inputs and enum multi-select checkbox groups as the desktop headers, Clear filters, and Done. Changes apply live through the grid's existing outputs into the parent-owned ephemeral view state, so owner collection views and both reader views need no interface changes. The sheet closes on Done, close, backdrop, Escape, resize to wide, entries emptying, or destruction, and restores focus to its trigger. Wide-screen behavior is unchanged.
+
+**Blocked by:** None — can start immediately
+
+- [ ] On phones with entries, the toolbar opens a bottom sheet exposing sorting and every text/enum filter; without entries it is hidden; wide screens have no toolbar or sheet.
+- [ ] Changing Sort by sorts cards by that column ascending; the direction toggle flips ascending/descending; the sheet stays open and reflects the resolved sort.
+- [ ] Text filters match case-insensitively by starts-with and enum filters multi-select live; filters combine with AND, show chips with counts, and Clear filters clears filters while keeping sort.
+- [ ] Done, close, backdrop, Escape, resize to wide, and tab/collection changes close the sheet; state remains ephemeral and resets as before.
+- [ ] Rendered owner and reader specs cover the phone toolbar and sheet; existing wide-screen sort/filter and phone-card specs stay green.
+- [ ] Typecheck, unit/rendered specs, and the phone browser check pass.
+
+## Back button and dialog history
+
+Design: [Back button and dialog history](./back-button-and-dialog-history-implementation-design.md)
+
+**Why:** Browser and phone Back navigate the underlying route instead of closing an open dialog, and bundle tab switches push history entries so both browser Back and the app Back link walk tabs backwards instead of returning to the previous screen.
+
+**What to build:** Add a `DialogBackService` that arms a same-URL history sentinel per open dialog and keeps a stack of guards. On `popstate` only the topmost dialog's shared `handleBack()` runs (the same hierarchy as Escape: dismiss confirmation → internal sub-view → close), returning `close` or `stay`; `stay` re-arms with a fresh sentinel and `close` releases it; in-app closes remove the sentinel when it is still current. Apply it to the row form, collection definition modal (including the column form step), export modal, bundle settings (including add-collection sub-views), create collection/bundle modal forms, and the sign-in gate prompt (armed while a request is active; create collection only when not embedded). In both owner and reader bundle views, tab links use `replaceUrl` so switching tabs replaces the current history entry and Back returns to the previous screen (home when entered from home).
+
+**Blocked by:** None — can start immediately
+
+- [ ] Browser/phone Back while any dialog is open runs that dialog's back step (confirmation, sub-view, then close) and leaves the URL, collection, bundle tab, and entries unchanged.
+- [ ] Closing a dialog by button, Escape, backdrop, save, or delete removes its sentinel; a later Back returns to the previous screen, not a dead entry.
+- [ ] Stacked dialogs close top-most first (the sign-in gate over a dialog closes only the gate); embedded create collection inside bundle settings is guarded by bundle settings.
+- [ ] Switching bundle tabs in owner or reader view replaces the current history entry; app Back and browser Back return to the previous screen instead of reversing through tabs.
+- [ ] Service specs and rendered dialog/tab specs cover the outcomes; existing Escape, navigation, and back-navigation specs stay green.
+- [ ] Typecheck, unit/rendered specs, and the phone/desktop browser check pass.

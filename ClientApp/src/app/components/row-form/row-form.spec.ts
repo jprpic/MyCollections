@@ -178,6 +178,8 @@ describe('RowFormComponent', () => {
         expect(host.querySelector<HTMLInputElement>('#row-form-field-bool')!.checked).toBe(true);
         expect(host.querySelector<HTMLSelectElement>('#row-form-field-enum')!.value).toBe('vg');
         expect(host.querySelector('.delete-entry-button')).not.toBeNull();
+        expect(document.activeElement).not.toBe(host.querySelector('#row-form-field-text'));
+        expect(host.contains(document.activeElement)).toBe(false);
     });
 
     it('shows a quiet message and emits nothing when saving a completely empty entry', async () => {

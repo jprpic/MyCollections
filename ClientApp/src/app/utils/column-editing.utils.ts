@@ -10,7 +10,7 @@ export const COLUMN_CREATE_TYPES: { dataType: ColumnCreateDataType; label: strin
     { dataType: 'text', label: 'Text' },
     { dataType: 'number', label: 'Number' },
     { dataType: 'decimal', label: 'Decimal' },
-    { dataType: 'enum', label: 'Enum' },
+    { dataType: 'enum', label: 'Choices' },
     { dataType: 'date', label: 'Date' },
     { dataType: 'bool', label: 'Yes/No' },
 ];
@@ -21,7 +21,7 @@ const columnTypeLabels: Record<ColumnDataType, string> = {
     decimal: 'Decimal',
     date: 'Date',
     bool: 'Yes/No',
-    enum: 'Enum',
+    enum: 'Choices',
 };
 
 export function columnTypeLabel(dataType: ColumnDataType): string {

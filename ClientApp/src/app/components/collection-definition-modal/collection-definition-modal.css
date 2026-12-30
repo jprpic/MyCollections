@@ -17,6 +17,8 @@
 .definition-dialog {
     box-sizing: border-box;
     width: min(620px, 100%);
+    min-width: 0;
+    max-width: 100%;
     max-height: calc(100dvh - 40px);
     overflow-y: auto;
     border: 1px solid var(--border);
@@ -418,6 +420,18 @@
 button:disabled {
     cursor: wait;
     opacity: .6;
+}
+
+@media (max-width: 719px) {
+    .definition-backdrop {
+        padding: 12px;
+    }
+
+    .definition-dialog {
+        max-height: calc(100dvh - 24px);
+        border-radius: 20px;
+        padding: 18px 16px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

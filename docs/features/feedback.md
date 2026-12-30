@@ -1,5 +1,8 @@
-- as a logged in user - visiting a bundle/collection from homepage and pressing button 'back' returns to an empty homepage.
-- Adding bundle/collection/vinyl name/vinyl artist and stuff like that should begin 
-- I think that edit table is a bit misleading since we can also edit collection name/description which isn't a part of the table but rather collection contains details + table. But then again I want the app to be intuitive.
-- maybe have bundle settings and then export, order like current edit table and then export.
-- maybe have the 'MyCollections' part be clickable to return you to homepage as currently for example when going on a public profile, there is no way to return to homepage. Or if there is a better standard ui/ux. Idk how much should we lean on the natural 'back' functionality of the phone and how much should we offer the 'back' button. As I think more predictable behavior when going down the shared collections/bundles maybe a back button is more convenient.
+- Click on item in collection immediately focuses first input - I don't want this. Maybe the user opened the item to edit 5th column and this way they have to unfocus and then click on 5th item.
+- Why aren't collection table filters available on mobile?
+- Dropdowns please do a touch-up on design. The dropdown arrow is on far right and it looks a bit bad. _(Deferred for now — not in the current tickets.)_
+- 'Enum' data type. For a boomer user this might be wierd, do we have any better alternatives?
+- Edit column I also don't want to be instantly focus on input
+- Edit enum column gives a broken modal regarding width on a mobile view (Samsung a53)
+- When I go in a bundle on a second collection and press 'Edit collection', if I press back button on my phone it should just close the modal but instead it closes the modal and returns the user on first collection in the bundle. Isn't that a bug?
+- When I go on a bundle and then switch between collections, the app 'back' button switches between the collection in reverse order rather than returning to the homepage (because bundle is one step from homepage). I think we need to revisit the app 'back' button. I was thinking more of it returning the user to previous screen, if that's the standard approach.

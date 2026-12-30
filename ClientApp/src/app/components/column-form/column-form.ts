@@ -73,6 +73,7 @@ export class ColumnFormComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
+        if (this.column() !== null) return;
         this.labelInput()?.nativeElement.focus();
     }
 

@@ -49,6 +49,7 @@ export class RowFormComponent implements OnInit, AfterViewInit {
     }
 
     ngAfterViewInit(): void {
+        if (this.mode() !== 'create') return;
         this.host.nativeElement.querySelector<HTMLElement>('[data-row-form-input]')?.focus();
     }
 
